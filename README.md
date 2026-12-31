@@ -31,13 +31,17 @@ Orca will show the publisher, version and requested permissions. Check that the 
 ## Try a package
 
 1. Open **Packages** in Orca’s right sidebar. A new installation has no sources. Choose **Add repository** and enter a trusted GitHub repository as `owner/repo` or its HTTPS URL. For example, [game-dev-rta-club/agentic-stack](https://github.com/game-dev-rta-club/agentic-stack) contains skills for planning work with an agent.
-2. For each source, **Automatically link bots** starts on. Turn on **Automatically link projects** to check GitHub projects too. Use the bell to return to notifications.
+2. For each source, **Suggest installation for bots** starts on. Turn on **Suggest installation for projects** to check GitHub projects too. Use the bell to return to notifications.
 3. Open a bot or a project. Check its name at the top. Select **Install**, **Update** or **Skip** for each package. Review the source and versions under **…**.
 4. Select **Ask bot to install** or **Ask agent to install**. The button covers both new installs and updates. Only the visible selection is submitted. If you skip every package, **Save skipped items** records your choices without sending a request.
 
 ![Individual repository settings for bots and projects](docs/settings.png)
 
-**Skip** on a new package turns off further notices for that destination. On an update, it only skips that version. Open **Installation status** to resume notices or undo a skip. In **Settings → Configured chats**, remove a saved choice with **−** to be asked again. Removing a source leaves installed files in place.
+**Skip** on a new package turns off further notices for that destination. On an update, it only skips that version. Open **Installation status** to resume notices or undo a skip.
+
+Open **Settings → Packages (repositories)**, then expand **Configured chats** under a package. The robot and folder icons identify bots and projects. Select an icon for details or **−** to clear just that choice. Make new choices in the notifications panel. Removing a source leaves installed files in place.
+
+If a bot disconnects, Settings shows its last known name. **Earlier bot choices** keeps older entries that have only an ID out of the main list. Expand it to check an ID or clear the choice. The plugin uses live Orca data to verify a recipient before sending a request.
 
 ## Remove a package or undo an update
 
@@ -71,7 +75,7 @@ A bot receives the message as the owner. A busy bot queues it. For a project, th
 - **Contents.** The first matching layout on the default branch wins. The search order is `skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, `<name>/SKILL.md`, then `SKILL.md` at the root. All skills in that layout and their accompanying files are included. A root skill uses the repository name as its folder.
 - **Limits.** Up to 500 files, 2 MiB per file and 10 MiB per package. Links, submodules in a package and truncated GitHub trees are unsupported. The checks compare paths, file contents and executable bits. Changed local files may need review.
 - **Trust.** Add sources you trust. Your bot or agent chooses how to carry out each request with its own permissions. A private source can only be requested for a private project. Check who can access the target and its chats before sharing a private package.
-- **Permissions.** This is an Orca `trusted-worker` plugin. Its Node.js worker runs with your OS account’s access. It reads local bot metadata and skill files and uses the Orca and GitHub CLIs. `storage:own` stores preferences, requests and comparison records. `workspace:read` identifies the active workspace. `workspace:create` and `agent:launch` let a confirmed project request start an agent.
+- **Permissions.** This is an Orca `trusted-worker` plugin. Its Node.js worker runs with your OS account’s access. It reads local bot metadata and skill files and uses the Orca and GitHub CLIs. `storage:own` stores preferences, display names for bots with saved choices, requests and comparison records. `workspace:read` identifies the active workspace. `workspace:create` and `agent:launch` let a confirmed project request start an agent.
 - **Local access and requests.** The worker reads IDs and names from `~/.orca/bots/*/bot.json` and compares them with the Orca CLI’s bot list. It checks files against GitHub using your signed-in `gh` account. It uses the Orca CLI to identify the owner’s home chat and, only when you ask, send the package links and instructions there. Confirming a project request creates a workspace and starts the default agent on the selected computer.
 - **Paired Macs.** For a remote bot, enable the same source for bots on both Macs. The plugins compare short-lived hashes via Orca’s plugin logs. Bot names, paths and file contents are omitted from these scan records. If the result is missing or stale, use **Check status**. A remote project needs a ready Orca Git project with a matching GitHub `origin` and a default agent on the other Mac. The other Mac only needs the plugin for remote **bot** checks.
 - **Settings.** Choices are per device and plugin key. When moving from a local build or a different publisher, record your settings, disable the previous copy and add the sources again. Run one copy per device to avoid duplicate notices and ambiguous remote status.

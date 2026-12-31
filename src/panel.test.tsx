@@ -62,10 +62,6 @@ async function show(
         routes.push(input)
         return { opened: open }
       },
-      'packages.candidates': (input) =>
-        input.hostId === laptop.id
-          ? { projects: [portable], warnings: [] }
-          : { projects: [website], warnings: [], hosts: [laptop] },
       'packages.act': (input) => {
         calls.push(input as Change)
         return { data: afterChange, ...(error ? { error } : { note: '保存しました。' }) }
@@ -538,13 +534,13 @@ test('配布元を追加し、2つの連携だけを切り替え、確認を経�
   const { view, calls, routes, finish } = await showSettings()
   assert.equal(view.find({ label: '記事編集' }), null)
   assert.equal(view.find({ text: '企画メモ' }), null)
-  await view.press({ label: 'リポジトリを追加' })
+  await view.press({ text: 'リポジトリを追加' })
   await view.type({ label: '配布元のリポジトリ' }, 'other/skills')
   await view.press({ text: '追加する' })
   assert.equal(calls[0].source, 'other/skills')
-  await view.toggle({ label: 'botと自動で連携' })
+  await view.toggle({ label: 'botへの導入を提案する' })
   const github = { type: 'Switch', testId: 'github:' + demo.sources[0].name }
-  assert.equal(view.find(github)?.label, 'プロジェクトと自動で連携')
+  assert.equal(view.find(github)?.label, 'プロジェクトへの導入を提案する')
   await view.toggle(github)
   assert.deepEqual(
     calls.slice(1).map((c) => [c.action, c.value]),
@@ -563,18 +559,18 @@ test('配布元を追加し、2つの連携だけを切り替え、確認を経�
   assert.deepEqual(routes, [{ panel: 'panel' }])
   await finish()
 })
-test('botは除外、プロジェクトは選択。どちらも＋で追加し、−で元に戻せる', async () => {
-  const { view, calls, finish } = await showSettings()
-  await view.toggle(conversations())
-  await view.press({ label: '「対象にしない」に追加' })
-  await view.press({ label: '記事編集 を「対象にしない」に追加' })
-  await view.press({ label: '「対象にする」に追加' })
-  await view.select({ label: '追加する会話の種類' }, 'projects')
-  await view.press({ label: 'サイト を「対象にする」に追加' })
-  await view.post('packages.changed', {
+test('回答には追加の操作を置かず、botとプロジェクトを1件ずつ未回答に戻せる', async () => {
+  const { view, calls, finish } = await showSettings({
     ...demo,
     sources: [{ ...demo.sources[0], excludedBots: ['b'], targets: [website] }],
   })
+  await view.toggle(conversations())
+  assert.ok(view.find({ text: 'リポジトリを追加' }))
+  assert.equal(
+    view.findAll({ type: 'IconButton' }).some((b) => b.props.icon === 'add'),
+    false,
+  )
+  assert.equal(view.findAll({ type: 'Select' }).length, 0)
   await view.press({ label: '記事編集 の回答を消してもう一度確認' })
   await view.post('packages.changed', {
     ...demo,
@@ -584,8 +580,6 @@ test('botは除外、プロジェクトは選択。どちらも＋で追加し�
   assert.deepEqual(
     calls.map((c) => [c.source, c.action, c.bot || c.projectId, c.value]),
     [
-      ['demo-org/agentic-stack', 'toggle', 'b', false],
-      ['demo-org/agentic-stack', 'selectProject', 'orca-web', true],
       ['demo-org/agentic-stack', 'clearBot', 'b', undefined],
       ['demo-org/agentic-stack', 'selectProject', 'orca-web', false],
     ],
@@ -610,37 +604,35 @@ test('複数の配布元はすべて開き、個別に折りたためる。更�
   const second = { ...demo.sources[0], name: 'other/stack', github: false }
   const initial = { ...demo, sources: [...demo.sources, second] }
   const { view, calls, finish } = await showSettings(initial)
-  assert.equal(view.findAll({ label: 'botと自動で連携' }).length, 2)
+  assert.equal(view.findAll({ label: 'botへの導入を提案する' }).length, 2)
   assert.equal(view.findAll({ type: 'Collapsible' }).length, 2)
   await view.press({ label: demo.sources[0].name + ' の設定を閉じる' })
   await view.post('packages.changed', initial)
-  assert.equal(view.findAll({ label: 'botと自動で連携' }).length, 1)
+  assert.equal(view.findAll({ label: 'botへの導入を提案する' }).length, 1)
   await view.toggle(conversations(second.name))
-  await view.press({ label: '「対象にする」に追加' })
-  await view.select({ label: '追加する会話の種類' }, 'projects')
-  assert.ok(view.find({ label: 'サイト を「対象にする」に追加' }))
+  assert.ok(view.find({ text: 'ゲーム試作' }))
+  assert.equal(view.find({ text: '対象にしない' }), null)
   assert.equal(calls.length, 0)
   await view.toggle({ type: 'Switch', testId: 'github:' + second.name })
   assert.equal(calls[0].source, second.name)
   assert.equal(calls[0].value, true)
   await finish()
 })
-test('＋を開いて端末を切り替えた時点では保存せず、追加した端末のIDだけを渡す', async () => {
-  const { view, calls, finish } = await showSettings()
+test('ペアリング先のプロジェクトを解除するとき、同じ配布先のローカルの回答は変えない', async () => {
+  const { view, calls, finish } = await showSettings({
+    ...demo,
+    sources: [{ ...demo.sources[0], targets: [website, portable] }],
+  })
   await view.toggle(conversations())
-  assert.equal(view.find({ label: 'プロジェクトの端末' }), null)
-  await view.press({ label: '「対象にする」に追加' })
-  await view.select({ label: '追加する会話の種類' }, 'projects')
-  await view.select({ label: 'プロジェクトの端末' }, laptop.id)
-  assert.equal(view.find({ label: 'サイト を「対象にする」に追加' }), null)
+  assert.ok(view.find({ text: 'サイト' }))
+  await view.press({ label: 'サイト（MacBook） の詳細を表示' })
+  assert.ok(view.find({ text: website.target }))
   assert.equal(calls.length, 0)
-  await view.press({ label: 'サイト（MacBook） を「対象にする」に追加' })
-  assert.equal(calls[0].projectId, portable.id)
-  assert.equal(calls[0].target, website.target)
-  await view.post('packages.changed', { ...demo, sources: [{ ...demo.sources[0], targets: [portable] }] })
   await view.press({ label: 'サイト（MacBook） の回答を消してもう一度確認' })
-  assert.equal(calls[1].projectId, portable.id)
-  assert.equal(calls[1].value, false)
+  assert.deepEqual(
+    calls.map((c) => [c.action, c.projectId, c.target, c.value]),
+    [['selectProject', portable.id, portable.target, false]],
+  )
   await finish()
 })
 test('通知で対象から外してもPRは作成しない', async () => {
@@ -662,14 +654,13 @@ test('旧版で設定を開いたままでも通知パネルは通知を表示�
   assert.ok(view.find({ text: 'インストールをbotに依頼' }))
   await view.press({ label: '設定を開く' })
   assert.deepEqual(routes, [{ panel: 'settings' }])
-  assert.equal(view.find({ text: '連携リポジトリ' }), null)
+  assert.equal(view.find({ text: 'パッケージ(リポジトリ)' }), null)
   assert.equal(calls.length, 0)
   await finish()
   const opened = await showSettings()
   await opened.view.toggle(conversations())
-  await opened.view.press({ label: '「対象にしない」に追加' })
   await opened.view.post('packages.showNotifications', {})
-  assert.ok(opened.view.find({ label: '追加する会話の種類' }))
+  assert.ok(opened.view.find({ text: 'ゲーム試作' }))
   await opened.view.press({ label: '通知に戻る' })
   assert.deepEqual(opened.routes, [{ panel: 'panel' }])
   assert.equal(opened.calls.length, 0)
@@ -1134,7 +1125,7 @@ test('設定済みの会話はリポジトリごとにひとつ。対象と対�
   const source = { ...s, includedBots: ['a'], excludedBots: ['b'], excludedProjects: [website] }
   const initial = { ...demo, sources: [source, { ...s, name: 'sample/another' }] }
   const { view, calls, finish } = await showSettings(initial)
-  assert.ok(view.find({ text: '連携リポジトリ' }))
+  assert.ok(view.find({ text: 'パッケージ(リポジトリ)' }))
   assert.equal(view.findAll({ type: 'Collapsible' }).length, 2)
   for (const c of view.findAll({ type: 'Collapsible' })) {
     assert.equal(c.props.title, '設定済みの会話')
@@ -1166,9 +1157,11 @@ test('配布元が1つでも開閉でき、会話の再確認時でも名前が�
   await view.toggle(conversations())
   await view.press({ label: '再確認' })
   assert.equal(view.find({ text: id }), null)
-  await view.press({ label: '名前を取得できないbot の詳細を表示' })
+  assert.equal(view.find({ text: /名前不明|名前を取得できない|789abc/ }), null)
+  await view.toggle({ type: 'Collapsible', testId: 'earlier:' + src.name })
+  await view.press({ label: '789abc の詳細を表示' })
   assert.ok(view.find({ text: id }))
-  await view.press({ label: '名前を取得できないbot の回答を消してもう一度確認' })
+  await view.press({ label: '789abc の回答を消してもう一度確認' })
   assert.deepEqual(
     calls.map((c) => [c.action, c.source, c.bot]),
     [['clearBot', src.name, id]],
@@ -1199,6 +1192,38 @@ test('パネルを開けなかったときだけ代替の開き方を表示し�
   }
 })
 
+test('表示名のない以前の回答をまとめ、同じID末尾でも端末を区別して解除できる', async () => {
+  const ids = ['paired:one:aaaaaa', 'paired:two:aaaaaa']
+  const source = { ...demo.sources[0], includedBots: [ids[0]], excludedBots: [ids[1]], targets: [] }
+  const { view, calls, finish } = await showSettings({
+    ...demo,
+    sources: [source],
+    bots: [
+      { id: ids[0], name: '' },
+      { id: ids[1], name: ids[1] },
+    ],
+  })
+  const older = { type: 'Collapsible', testId: 'earlier:' + source.name }
+  await view.toggle(conversations())
+  assert.equal(view.find({ text: /名前不明|対象に|aaaaaa/ }), null)
+  await view.toggle(older)
+  assert.ok(view.find({ text: '対象にする' }))
+  assert.ok(view.find({ text: '対象にしない' }))
+  await view.press({ label: 'aaaaaa · 2 の詳細を表示' })
+  assert.ok(view.find({ text: ids[1] }))
+  assert.equal(view.find({ text: ids[0] }), null)
+  await view.toggle(conversations())
+  await view.toggle(conversations())
+  assert.equal(view.find(older)?.props.open, false)
+  assert.equal(calls.length, 0)
+  await view.toggle(older)
+  await view.press({ label: 'aaaaaa · 2 の回答を消してもう一度確認' })
+  assert.deepEqual(
+    calls.map((c) => [c.action, c.bot]),
+    [['clearBot', ids[1]]],
+  )
+  await finish()
+})
 test('名前が取れないbotが複数いても短い表示で区別し、選択した1件だけを解除できる', async () => {
   const a = '00000000-1234-5678-1234-000000123abc',
     b = '00000000-1234-5678-1234-000000456def'
@@ -1206,32 +1231,65 @@ test('名前が取れないbotが複数いても短い表示で区別し、選�
   const { view, calls, finish } = await showSettings({ ...demo, sources: [source] })
   await view.toggle(conversations())
   for (const id of [a, b]) assert.equal(view.find({ text: id }), null)
-  assert.ok(view.find({ text: '名前不明のbot（123abc）' }))
-  await view.press({ label: '名前不明のbot（456def） の詳細を表示' })
+  assert.equal(view.find({ text: /名前不明|123abc|456def/ }), null)
+  await view.toggle({ type: 'Collapsible', testId: 'earlier:' + source.name })
+  assert.ok(view.find({ text: '123abc' }))
+  await view.press({ label: '456def の詳細を表示' })
   assert.ok(view.find({ text: b }))
   assert.equal(view.find({ text: a }), null)
-  await view.press({ label: '名前不明のbot（456def） の回答を消してもう一度確認' })
+  await view.press({ label: '456def の回答を消してもう一度確認' })
   assert.deepEqual(
     calls.map((c) => [c.action, c.bot]),
     [['clearBot', b]],
   )
   await finish()
 })
-test('プロジェクトの対象外も同じ一覧から選択できる。追加先を切り替えるだけでは回答を残さない', async () => {
-  const { view, calls, finish } = await showSettings()
+test('対象外のプロジェクトの回答を消す。同じ名前のbotは変更しない', async () => {
+  const { view, calls, finish } = await showSettings({
+    ...demo,
+    sources: [{ ...demo.sources[0], excludedProjects: [website], excludedBots: ['a'], targets: [] }],
+    bots: [{ id: 'a', name: website.name }],
+  })
   await view.toggle(conversations())
-  await view.press({ label: '「対象にしない」に追加' })
-  await view.select({ label: '追加する会話の種類' }, 'projects')
-  await view.select({ label: 'プロジェクトの端末' }, laptop.id)
-  await view.select({ label: '追加する会話の種類' }, 'bots')
-  assert.equal(view.find({ label: 'プロジェクトの端末' }), null)
-  assert.equal(view.find({ label: 'サイト（MacBook） を「対象にしない」に追加' }), null)
-  await view.select({ label: '追加する会話の種類' }, 'projects')
-  assert.equal(calls.length, 0)
-  await view.press({ label: 'サイト を「対象にしない」に追加' })
+  assert.equal(view.findAll({ text: 'サイト' }).length, 2)
+  await view.press({ type: 'IconButton', testId: 'clear:project:' + demo.sources[0].name + ':' + website.id })
   assert.deepEqual(
-    calls.map((c) => [c.action, c.projectId, c.target]),
-    [['ignoreProject', website.id, website.target]],
+    calls.map((c) => [c.action, c.projectId, c.target, c.value]),
+    [['selectProject', website.id, website.target, false]],
   )
+  await finish()
+})
+
+test('保存した名前は表示専用。再接続と名前変更が設定の一覧に反映される', async () => {
+  const id = 'paired:laptop:bot-a'
+  const source = { ...demo.sources[0], includedBots: [id], targets: [] }
+  const snapshot = {
+    ...demo,
+    sources: [source],
+    botLabels: [{ id, name: '企画メモ（ノート）' }],
+    bots: [{ id: 'paired:other:bot-a', name: '別端末のメモ' }],
+  }
+  const { view, calls, finish } = await showSettings(snapshot)
+  await view.toggle(conversations())
+  assert.ok(view.find({ text: '企画メモ（ノート）' }))
+  assert.ok(view.find({ text: '前回確認した名前' }))
+  assert.equal(view.find({ text: '別端末のメモ' }), null)
+  await view.post('packages.changed', { ...snapshot, bots: [{ id, name: '新しい企画（ノート）' }] })
+  assert.ok(view.find({ text: '新しい企画（ノート）' }))
+  assert.equal(view.find({ text: /前回確認した名前|企画メモ/ }), null)
+  assert.deepEqual(calls, [])
+  await finish()
+})
+
+test('空のパッケージは対象や対象外の空欄を並べず、会話だけ再確認できる', async () => {
+  const { view, calls, finish } = await showSettings({
+    ...demo,
+    sources: [{ ...demo.sources[0], targets: [] }],
+  })
+  assert.equal(view.find({ text: 'まだ回答はありません。' }), null)
+  await view.toggle(conversations())
+  assert.ok(view.find({ text: 'まだ回答はありません。' }))
+  assert.equal(view.find({ text: /対象にする|対象にしない/ }), null)
+  assert.deepEqual(calls, [])
   await finish()
 })

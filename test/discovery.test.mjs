@@ -101,7 +101,6 @@ test('GitHubのoriginを持つローカルのOrcaプロジェクトだけをID�
       ['orca-1', 'プロジェクト1', dest],
     ],
   )
-  assert.deepEqual((await f.app.candidates(src)).projects, found)
   assert.deepEqual(f.requests, [])
 })
 
@@ -172,7 +171,7 @@ test('新しいプロジェクトは初期状態で対象外。未選択、削�
     ready.projects[0].projects.map((p) => p.id),
     [local.id],
   )
-  assert.deepEqual((await f.app.candidates(src)).projects, [])
+  assert.equal(ready.sources[0].candidate, undefined)
   await f.select(local, false)
   await assert.rejects(pr(local), /対象外/)
   await f.select(local)
@@ -200,10 +199,8 @@ test('同じ接続先のOrcaプロジェクトは別々に選択し、PRはま�
     s.projects[0].projects.map((p) => p.id),
     [one.id],
   )
-  assert.deepEqual(
-    (await f.app.candidates(src)).projects.map((p) => p.id),
-    [two.id],
-  )
+  const other = await f.app.snapshot(false, () => ({ kind: 'project', id: two.id }))
+  assert.equal(other.sources[0].candidate?.id, two.id)
   await f.select(two)
   assert.equal((await f.app.snapshot()).projects.length, 1)
   await f.select(one, false)
@@ -339,7 +336,6 @@ test('ペアリング先の選択は端末別、スキル更新の通知とPRは
   const reads = []
   let live = paired
   const f = await fixture(t, {
-    hosts: async () => [host],
     projects: async (id) => {
       reads.push(id)
       if (!live) throw Error('offline')
@@ -347,12 +343,10 @@ test('ペアリング先の選択は端末別、スキル更新の通知とPRは
     },
   })
   const local = f.addProject('https://github.com/' + dest)
-  assert.deepEqual((await f.app.candidates(src)).hosts, [host])
   assert.deepEqual(reads, [])
-  assert.deepEqual((await f.app.candidates(src, host.id)).projects, [paired])
   await f.select(paired)
   const saved = await f.app.snapshot()
-  assert.deepEqual(reads, [host.id, host.id])
+  assert.deepEqual(reads, [host.id])
   assert.deepEqual(saved.projects, [])
   assert.deepEqual(saved.sources[0].targets, [paired])
   const pr = () =>

@@ -588,13 +588,11 @@ test('別端末でインストール後に修復が必要になったときは�
   const host = '30000000-0000-0000-0000-000000000003'
   const paired = 'paired:' + host + ':' + id
   let state = 'install'
-  let data = configured()
+  const data = new Map([['packages.config.v1', configured()]])
   const app = manager(
     {
-      get: async () => data,
-      set: async (_, v) => {
-        data = v
-      },
+      get: async (key) => data.get(key),
+      set: async (key, value) => data.set(key, value),
     },
     {
       api: f.repo.api,

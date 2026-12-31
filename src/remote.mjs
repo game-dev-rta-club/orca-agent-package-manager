@@ -29,7 +29,7 @@ export async function ownerChat(query, botId) {
   return { dest, folder }
 }
 
-// The picker exposes only saved pairings. Never transport credentials, paths or
+// Resolve projects only through saved pairings. Never transport credentials, paths or
 // remote URLs to the panel, and never interpret a paired path on this machine.
 export function pairedProjects(exe, run = cli) {
   async function read(args, signal) {
@@ -86,22 +86,26 @@ export function pairedProjects(exe, run = cli) {
     ])
     const localIds = []
     const out = []
+    const labels = []
     for (const bot of bots) {
-      if (!uuid.test(bot.id) || !bot.name || bot.paused || bot.client || bot.chats?.home === false) continue
+      if (!uuid.test(bot.id) || typeof bot.name !== 'string' || !bot.name.trim() || bot.client) continue
+      const offline = bot.paused || bot.chats?.home === false
       if (!bot.server) {
-        localIds.push(bot.id)
+        // Orca may still know the name while local metadata is unavailable.
+        if (bot.name !== bot.id) labels.push({ id: bot.id, name: bot.name })
+        if (!offline) localIds.push(bot.id)
         continue
       }
       const matches = paired.filter((h) => h.id === bot.server.on || h.name === bot.server.on)
       if (matches.length !== 1) continue
       const [host] = matches
-      out.push({
-        id: 'paired:' + host.id + ':' + bot.id,
-        name: bot.name + '（' + host.name + '）',
-        paired: true,
-      })
+      const id = 'paired:' + host.id + ':' + bot.id
+      // An ID fallback must not replace a previously confirmed display name.
+      const name = bot.name === bot.id ? id : bot.name + '（' + host.name + '）'
+      if (!offline) out.push({ id, name, paired: true })
+      else if (name !== id) labels.push({ id, name })
     }
-    return { localIds, paired: out }
+    return { localIds, paired: out, labels }
   }
   // A paired workspace may be absent from workspace.list. Resolve it on the
   // paired machine. Paths and chat data stay out of storage and panel events.

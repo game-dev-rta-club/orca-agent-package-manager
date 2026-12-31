@@ -181,12 +181,19 @@ test('Orcaの一覧にあるbotを端末に対応付け、停止・曖昧な端�
         { ...bot, id: host, paused: true },
         { ...bot, id: chat, chats: { home: false } },
         { ...bot, server: { on: 'MacBook' } },
+        { ...bot, id: chat, paused: true, server: { on: 'MacBook' } },
       ],
     },
   }
   const { remote } = rig(available)
   assert.deepEqual(await remote.roster(), {
     localIds: [id],
+    labels: [
+      { id, name: bot.name },
+      { id: host, name: bot.name },
+      { id: chat, name: bot.name },
+      { id: 'paired:' + host + ':' + chat, name: bot.name + '（MacBook）' },
+    ],
     paired: [{ id: remoteId, name: bot.name + '（MacBook）', paired: true }],
   })
   const ambiguous = rig({
@@ -199,6 +206,8 @@ test('Orcaの一覧にあるbotを端末に対応付け、停止・曖昧な端�
     },
   })
   assert.deepEqual((await ambiguous.remote.roster()).paired, [])
+  const unnamed = rig({ 'bot list': { bots: [{ ...bot, name: id, server: { on: 'MacBook' } }] } })
+  assert.deepEqual((await unnamed.remote.roster()).paired, [{ id: remoteId, name: remoteId, paired: true }])
   assert.deepEqual((await rig({ 'environment list': { environments: [] } }).remote.roster()).localIds, [id])
 })
 test('ローカルは選択したプロジェクトの独立した作業場所に既定のagentを起動', async () => {

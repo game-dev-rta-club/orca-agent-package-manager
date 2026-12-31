@@ -40,7 +40,6 @@ export type OrcaProject = {
   unavailable?: boolean
   declined?: boolean
 }
-export type PairedHost = { id: string; name: string }
 export type Project = {
   request?: Receipt
   target: string
@@ -79,6 +78,7 @@ export type Snapshot = {
   problems: string[]
   unavailable: boolean
   bots: { id: string; name: string }[]
+  botLabels?: { id: string; name: string }[]
   rows: RowInfo[]
   sources: Source[]
   projects: Project[]
@@ -130,10 +130,6 @@ export type Change = Selection & {
 export type SettingsTarget = { source: string } | { add: true }
 declare module 'orca' {
   interface PluginRequests {
-    'packages.candidates': {
-      input: { source: string; hostId?: string }
-      output: { projects: OrcaProject[]; warnings: string[]; hosts?: PairedHost[] }
-    }
     'packages.navigate': {
       input: { panel: 'settings'; target?: SettingsTarget } | { panel: 'panel' }
       output: { opened: boolean }

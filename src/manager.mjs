@@ -20,6 +20,27 @@ const defaults = () => ({
   sources: [],
 })
 const key = 'packages.config.v1'
+const botLabelKey = 'packages.botLabels.v1'
+
+// A saved answer can outlive an Orca pairing. Keep only display names for
+// bots with answers, keyed by the full local or paired ID. Never route by name.
+async function savedBotLabels(storage, sources, known) {
+  const ids = new Set(sources.flatMap((s) => [...s.includedBots, ...s.excludedBots]))
+  const saved = await storage.get(botLabelKey).then(
+    (value) => value ?? [],
+    () => null,
+  )
+  const names = new Map()
+  for (const entry of [...(Array.isArray(saved) ? saved : []), ...known]) {
+    const { id, name } = entry || {}
+    if (ids.has(id) && typeof name === 'string' && name.trim() && name !== id) names.set(id, name)
+  }
+  const labels = [...names].map(([id, name]) => ({ id, name }))
+  // Losing a display cache must never prevent checking or clearing an answer.
+  if (saved !== null && JSON.stringify(labels) !== JSON.stringify(saved))
+    await storage.set(botLabelKey, labels).catch(() => {})
+  return labels
+}
 
 // Older versions stored repo names, not Orca project IDs. Keep explicit registrations
 // visible but inactive until the owner chooses the corresponding project.
@@ -121,6 +142,8 @@ export function manager(
   let roster
   async function allBots(force = false) {
     const local = await listBots(root)
+    // Local identities are still useful when the CLI cannot reach a bot.
+    local.labels = local.bots.map(({ id, name }) => ({ id, name }))
     if (!remote?.roster) return local
     try {
       if (force || !roster || clock() - roster.at > 60000) {
@@ -128,6 +151,7 @@ export function manager(
       }
       local.bots = local.bots.filter((b) => roster.localIds.includes(b.id))
       local.bots.push(...roster.paired)
+      local.labels = [...(roster.labels || []), ...local.labels, ...roster.paired]
     } catch {
       roster = undefined
       local.bots = []
@@ -324,7 +348,10 @@ export function manager(
       if (roster.paired.length) report?.(scanLine([]))
       roster = undefined
     }
-    const { bots, warnings } = c.sources.length ? await allBots(refreshRoster) : { bots: [], warnings: [] }
+    const { bots, warnings, labels } = c.sources.length
+      ? await allBots(refreshRoster)
+      : { bots: [], warnings: [], labels: [] }
+    const botLabels = await savedBotLabels(storage, c.sources, labels)
     const packages = new Map()
     const rows = [],
       sources = []
@@ -476,6 +503,7 @@ export function manager(
       focused,
       ...(scope ? { scope } : {}),
       bots: bots.map(({ id, name }) => ({ id, name })),
+      botLabels,
       rows,
       sources,
       projects: [],
@@ -779,21 +807,5 @@ export function manager(
     await storage.set(key, c)
     return note
   }
-  async function candidates(name, hostId = '') {
-    const s = (await config()).sources.find((r) => r.name === name)
-    if (!s) throw Error('配布元が登録されていません。')
-    const warnings = []
-    const hosts =
-      remote && !hostId
-        ? await remote.hosts().catch(() => {
-            warnings.push('ペアリング済みの端末を取得できません。')
-            return []
-          })
-        : undefined
-    const projects = (await discover(warnings, hostId)).filter(
-      (p) => p.target !== s.name && ![...s.targets, ...s.excludedProjects].some((t) => t.id === p.id),
-    )
-    return { projects, warnings, ...(hosts ? { hosts } : {}) }
-  }
-  return { snapshot, act, candidates, refreshLocal }
+  return { snapshot, act, refreshLocal }
 }

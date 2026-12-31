@@ -23,6 +23,25 @@ const sample: Snapshot = {
 export default defineCheck({
   settings: settings(sample),
   conversations: settings(sample, { source: sample.sources[0].name }),
+  saved: settings(
+    {
+      ...demo,
+      bots: [
+        { id: 'a', name: 'ゲームの仕様を一緒に整理する（デスクトップ）' },
+        { id: 'b', name: 'test' },
+      ],
+      sources: [
+        {
+          ...sample.sources[0],
+          includedBots: ['a', 'past-1', 'past-2', 'past-3', 'past-4', 'past-5', 'past-6', 'b'],
+          excludedBots: [],
+          targets: [],
+          excludedProjects: [],
+        },
+      ],
+    },
+    { source: sample.sources[0].name },
+  ),
   many: settings({
     ...selection,
     sources: [
@@ -37,6 +56,7 @@ export default defineCheck({
   missing: settings(
     {
       ...demo,
+      botLabels: [{ id: 'unavailable-id', name: 'ゲームデザイン（MacBook）' }],
       skipped: [{ ...demo.rows[1], state: 'skipped' }],
       sources: [
         { ...demo.sources[0], includedBots: ['a', 'b', 'unknown-id'], excludedBots: ['unavailable-id'] },
@@ -45,6 +65,10 @@ export default defineCheck({
     { source: demo.sources[0].name },
   ),
   fresh: settings({ ...demo, sources: [{ ...demo.sources[0], github: false, targets: [] }] }),
+  unanswered: settings(
+    { ...demo, sources: [{ ...demo.sources[0], targets: [] }] },
+    { source: demo.sources[0].name },
+  ),
   paired: settings(
     {
       ...demo,

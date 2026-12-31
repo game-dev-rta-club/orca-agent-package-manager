@@ -1,18 +1,14 @@
 import { diagnostic, t } from './i18n'
 import {
   atom,
-  Badge,
   Box,
   Button,
   Collapsible,
   Heading,
   IconButton,
   Input,
-  plugin,
   read,
   Row,
-  Select,
-  Separator,
   set,
   Stack,
   Switch,
@@ -20,22 +16,17 @@ import {
   type OrcaNode,
   type PanelContext,
 } from 'orca'
-import type { OrcaProject, PairedHost, Snapshot, Source } from './protocol'
+import type { Snapshot, Source } from './protocol'
 import { createPanel, projectLabel } from './panel-shell'
 
-const form = atom('')
-const candidates = atom<OrcaProject[] | null>(null)
-const paired = atom<PairedHost[]>([])
-const host = atom('local')
-const pickerWarning = atom('')
-let requestId = 0
+const adding = atom(false)
 const draft = atom('')
 
 const confirming = atom('')
 const collapsed = atom<string[]>([])
 const conversations = atom<string[]>([])
 const first = atom('')
-const addingProject = atom(false)
+const earlier = atom<string[]>([])
 const detail = atom('')
 
 function membership(names: string[], name: string, on: boolean) {
@@ -64,11 +55,12 @@ const {
       if (read(first) === c.source) set(first, '')
       set(collapsed, membership(read(collapsed), c.source, false))
       set(conversations, membership(read(conversations), c.source, false))
+      set(earlier, membership(read(earlier), c.source, false))
     }
   },
   target(target) {
     clearEditor()
-    if ('add' in target) set(form, 'source')
+    if ('add' in target) set(adding, true)
     else {
       focusRepository(target.source)
       set(conversations, membership(read(conversations), target.source, true))
@@ -77,44 +69,23 @@ const {
 })
 
 function clearEditor() {
-  requestId++
-  set(addingProject, false)
   set(detail, '')
-  set(host, 'local')
-  set(paired, [])
-  set(pickerWarning, '')
-  set(candidates, null)
   set(draft, '')
-  set(form, '')
+  set(adding, false)
   set(confirming, '')
 }
 
-// Keep the same row heights, dividers, and owner/name typography as GitHub Bridge.
-function card(rows: OrcaNode[]) {
-  return (
-    <Box gap="none" border radius="lg" background="card" paddingX="md">
-      {rows.filter(Boolean).map((child, i) => (
-        <Box gap="none">
-          {i > 0 && <Separator />}
-          <Box minHeight={42} gap="sm" justify="center" paddingY="xs">
-            {child}
-          </Box>
-        </Box>
-      ))}
-    </Box>
-  )
-}
-function repository(repo: string, action?: OrcaNode, before?: OrcaNode) {
+function repository(repo: string, action: OrcaNode, before: OrcaNode) {
   const i = repo.indexOf('/') + 1
   return (
-    <Row align="center" gap="sm">
+    <Row align="center" gap="xs">
       {before}
       <Box grow shrink minWidth={0}>
         <Row wrap gap="none" align="center">
           <Text size="sm" muted>
             {repo.slice(0, i)}
           </Text>
-          <Text size="sm" weight="medium">
+          <Text size="sm" weight="semibold">
             {repo.slice(i)}
           </Text>
         </Row>
@@ -124,53 +95,12 @@ function repository(repo: string, action?: OrcaNode, before?: OrcaNode) {
   )
 }
 
-function reveal(key: string) {
-  clearNotice()
-  clearEditor()
-  set(form, key)
-}
-async function loadCandidates(source: string, hostId: string) {
-  const request = ++requestId
-  set(host, hostId)
-  set(candidates, null)
-  set(draft, '')
-  set(pickerWarning, '')
-  try {
-    const result = await plugin.request(
-      'packages.candidates',
-      hostId === 'local' ? { source } : { source, hostId },
-      { timeoutMs: 15000 },
-    )
-    if (request !== requestId) return
-    if (result.hosts) set(paired, result.hosts)
-    set(candidates, result.projects)
-    set(pickerWarning, result.warnings.map(diagnostic).join(' '))
-  } catch {
-    if (request !== requestId) return
-    set(candidates, [])
-    set(pickerWarning, t('projectsFailed'))
-  }
-}
-
-function addButton(key: string, label: string) {
-  const open = read(form) === key
-  return (
-    <IconButton
-      icon={open ? 'close' : 'add'}
-      variant={key === 'source' ? 'outline' : 'ghost'}
-      size="xs"
-      label={open ? t('close') : label}
-      disabled={locked()}
-      onPress={() => (open ? clearEditor() : reveal(key))}
-    />
-  )
-}
 function addEditor() {
   function submit(value: string) {
     if (value.trim()) return change({ action: 'add', source: value })
   }
-  return card([
-    <Stack gap="sm">
+  return (
+    <Box gap="sm" border background="card" radius="lg" padding="md">
       <Input
         label={t('sourceRepo')}
         placeholder="owner/repo"
@@ -188,8 +118,8 @@ function addEditor() {
           {t('add')}
         </Button>
       </Row>
-    </Stack>,
-  ])
+    </Box>
+  )
 }
 function removeButton(source: string) {
   return (
@@ -228,203 +158,173 @@ function confirmRemove(source: string) {
   )
 }
 
-type Option = {
+type Answer = {
   id: string
   name: string
   target?: string
   hostName?: string
   unavailable?: boolean
-  missing?: boolean
+  remembered?: boolean
+  oldId?: boolean
 }
-function botOption(s: Snapshot, id: string): Option {
-  const bot = s.bots.find((b) => b.id === id)
-  if (bot?.name && bot.name !== id) return bot
-  return { id, name: t('unknownBot'), missing: true }
+
+function answerRow(src: Source, item: Answer) {
+  const { id, target } = item
+  const bot = target === undefined
+  const name = !bot && id.startsWith('previous:') ? t('previous') : projectLabel(item)
+  const ref = src.name + (bot ? '/bot/' : '/project/') + id
+  const expanded = read(detail) === ref
+  const info = target || id
+  const kind = t(bot ? 'bot' : 'project')
+  const clear = () =>
+    bot
+      ? change({ action: 'clearBot', source: src.name, bot: id })
+      : change({ action: 'selectProject', source: src.name, projectId: id, target, value: false })
+
+  return (
+    <Row align="center" gap="xs">
+      <IconButton
+        icon={item.oldId ? 'info' : bot ? 'bot' : 'folder'}
+        variant="ghost"
+        size="xs"
+        label={t(expanded ? 'hideInfo' : 'showInfo', { name })}
+        tooltip={kind + ' · ' + (bot ? name : info)}
+        onPress={() => set(detail, expanded ? '' : ref)}
+      />
+      <Box grow shrink minWidth={0} gap="none">
+        <Text size="sm">{name}</Text>
+        {item.remembered && (
+          <Text size="xs" muted>
+            {t('lastKnown')}
+          </Text>
+        )}
+        {expanded && info && (
+          <Text size="xs" muted>
+            {info}
+          </Text>
+        )}
+        {item.unavailable && (
+          <Text size="xs" tone="warning">
+            {id.startsWith('previous:') ? t('chooseAgain') : t('pausedUnknown')}
+          </Text>
+        )}
+      </Box>
+      <IconButton
+        key={'clear:' + (bot ? 'bot:' : 'project:') + src.name + ':' + id}
+        icon="remove"
+        variant="ghost"
+        size="xs"
+        disabled={locked()}
+        label={t('clearAnswer', { name })}
+        onPress={clear}
+      />
+    </Row>
+  )
 }
-function targetList(s: Snapshot, src: Source, yes: boolean) {
-  const title = yes ? t('include') : t('exclude')
-  const key = src.name + (yes ? '/yes' : '/no')
-  const savedBots = (yes ? src.includedBots : src.excludedBots).map((id) => botOption(s, id))
-  const severalMissing = savedBots.filter((b) => b.missing).length > 1
-  const listed: Option[] = [...savedBots, ...(yes ? src.targets : src.excludedProjects)]
-  const open = read(form) === key
-  const bots = !read(addingProject)
-  const fetching = !bots && open && read(candidates) === null
-  const options: Option[] = !open
-    ? []
-    : bots
-      ? s.bots.filter(
-          (b) =>
-            (!src.onlyBots || src.onlyBots.includes(b.id)) &&
-            !src.includedBots.includes(b.id) &&
-            !src.excludedBots.includes(b.id),
-        )
-      : read(candidates) || []
-  const available = options.filter((b) => !listed.some((v) => v.id === b.id && v.target === b.target))
-  const query = read(draft).trim().toLowerCase()
-  const choices = open
-    ? available.filter((b) => (b.name + ' ' + (b.target || '')).toLowerCase().includes(query))
+
+function answerGroup(src: Source, yes: boolean, items: Answer[]) {
+  if (!items.length) return null
+  return (
+    <Box gap="xs">
+      <Box paddingX="sm" paddingY="xs" background="muted" radius="sm">
+        <Text size="xs" weight="semibold" muted>
+          {t(yes ? 'include' : 'exclude')}
+        </Text>
+      </Box>
+      <Box gap="xs" maxHeight={224} scroll="y">
+        {items.map((item) => answerRow(src, item))}
+      </Box>
+    </Box>
+  )
+}
+
+function savedChats(s: Snapshot, src: Source) {
+  const name = src.name
+  const names = new Map((s.botLabels || []).map((bot) => [bot.id, bot.name]))
+  const live = new Map(s.bots.filter((b) => b.name?.trim() && b.name !== b.id).map((b) => [b.id, b.name]))
+  const older: string[] = []
+  function bots(ids: string[]): Answer[] {
+    const result: Answer[] = []
+    for (const id of ids) {
+      const label = live.get(id) || names.get(id)
+      if (label) result.push({ id, name: label, remembered: !live.has(id) })
+      else older.push(id)
+    }
+    return result
+  }
+  const included = [...bots(src.includedBots), ...src.targets]
+  const excluded = [...bots(src.excludedBots), ...src.excludedProjects]
+  const skipped = src.all ? s.skipped.filter((r) => r.source === name) : []
+  const reveal = read(earlier).includes(name)
+  // Old versions kept IDs only. Keep these answers reversible without
+  // listing anonymous entries among the chats someone can recognize.
+  const old = reveal
+    ? older.map((id, index) => {
+        const short = id.slice(-6)
+        const unique = !older.some((other) => other !== id && other.endsWith(short))
+        return { id, name: unique ? short : short + ' · ' + (index + 1), oldId: true }
+      })
     : []
 
-  function choice(item: Option, add: boolean) {
-    const { id, target } = item
-    const name =
-      item.missing && severalMissing
-        ? t('unknownBotId', { id: id.slice(-6) })
-        : id.startsWith('previous:')
-          ? t('previous')
-          : projectLabel(item)
-    const bot = target === undefined
-    const action = add ? t('addTo', { name, list: title }) : t('clearAnswer', { name })
-    const ref = key + (bot ? '/bot/' : '/project/') + id
-    const expanded = read(detail) === ref
-    const info = item.missing ? id : !add && target !== name ? target : undefined
-    const changeAnswer = () => {
-      if (bot)
-        return change(
-          add
-            ? { action: 'toggle', source: src.name, bot: id, value: yes }
-            : { action: 'clearBot', source: src.name, bot: id },
-        )
-      const project = { source: src.name, projectId: id, target }
-      return change(
-        add && !yes
-          ? { ...project, action: 'ignoreProject' }
-          : { ...project, action: 'selectProject', value: add },
-      )
-    }
-
-    return (
-      <Row gap="sm" align="center">
-        <Box grow shrink minWidth={0} gap="none">
-          <Text size="sm">{name}</Text>
-          {add && target && target !== name && (
-            <Text size="xs" muted>
-              {target}
-            </Text>
-          )}
-          {expanded && info && (
-            <Text size="xs" muted>
-              {info}
-            </Text>
-          )}
-          {item.unavailable && (
-            <Text size="xs" tone="warning">
-              {id.startsWith('previous:') ? t('chooseAgain') : t('pausedUnknown')}
-            </Text>
-          )}
-        </Box>
-
-        {!add && <Badge>{bot ? t('bot') : t('project')}</Badge>}
-        {!!info && (
-          <IconButton
-            icon="info"
-            variant="ghost"
-            size="xs"
-            label={t(expanded ? 'hideInfo' : 'showInfo', { name })}
-            tooltip={info}
-            onPress={() => set(detail, expanded ? '' : ref)}
-          />
-        )}
-        <IconButton
-          icon={add ? 'add' : 'remove'}
-          variant={add ? 'outline' : 'ghost'}
-          size="xs"
-          disabled={locked()}
-          label={action}
-          onPress={changeAnswer}
-        />
-      </Row>
-    )
-  }
   return (
-    <Stack gap="xs">
-      <Row align="center" justify="between" gap="sm">
-        <Text size="sm" weight="medium">
-          {title}
+    <Box gap="sm" paddingY="xs">
+      {!included.length && !excluded.length && !older.length && !skipped.length && (
+        <Text size="sm" muted>
+          {t('noAnswers')}
         </Text>
-        {addButton(key, t('addTarget', { list: title }))}
-      </Row>
-      {open && (
-        <Box gap="sm" padding="sm" radius="md" background="muted">
-          <Select
-            label={t('targetType')}
-            labelHidden
-            value={bots ? 'bots' : 'projects'}
-            options={[
-              { value: 'bots', label: t('bot') },
-              { value: 'projects', label: t('project') },
-            ]}
-            disabled={locked()}
-            onChange={(value) => {
-              requestId++
-              set(addingProject, value === 'projects')
-              set(draft, '')
-              set(pickerWarning, '')
-              if (value === 'projects') return loadCandidates(src.name, 'local')
-            }}
-          />
-          {!bots && read(paired).length > 0 && (
-            <Select
-              label={t('projectDevice')}
-              labelHidden
-              value={read(host)}
-              options={[
-                { value: 'local', label: t('thisDevice') },
-                ...read(paired).map((h) => ({ value: h.id, label: h.name })),
-              ]}
-              onChange={(id) => loadCandidates(src.name, id)}
-            />
-          )}
-          {!bots && !!read(pickerWarning) && (
-            <Stack gap="xs">
-              <Text tone="warning" size="sm">
-                {read(pickerWarning)}
-              </Text>
-              <Button variant="outline" size="xs" onPress={() => loadCandidates(src.name, read(host))}>
-                {t('retry')}
+      )}
+      {answerGroup(src, true, included)}
+      {answerGroup(src, false, excluded)}
+      {skipped.length > 0 && (
+        <Box gap="xs">
+          <Text size="xs" weight="semibold" muted>
+            {t('skippedVersions')}
+          </Text>
+          {skipped.map((r) => (
+            <Row wrap justify="between" align="center">
+              <Text size="sm">{live.get(r.bot) || names.get(r.bot) || r.bot.slice(-6)}</Text>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={locked()}
+                onPress={() => change({ ...r, action: 'resume' })}
+              >
+                {t('undoSkip')}
               </Button>
-            </Stack>
-          )}
-          {(available.length > 5 || !!query) && (
-            <Input
-              label={bots ? t('searchBots') : t('searchProjects')}
-              labelHidden
-              placeholder={bots ? t('searchBots') : t('searchByName')}
-              value={read(draft)}
-              maxLength={190}
-              disabled={locked()}
-              onChange={(value) => set(draft, value)}
-            />
-          )}
-          {choices.slice(0, 12).map((b) => choice(b, true))}
-          {fetching && (
-            <Text muted size="sm">
-              {t('fetchingProjects')}
-            </Text>
-          )}
-          {!fetching && !choices.length && !read(pickerWarning) && (
-            <Text muted size="sm">
-              {!bots && !available.length
-                ? t('noProjects')
-                : !available.length
-                  ? t('noBots')
-                  : t('noMatches')}
-            </Text>
-          )}
-          {choices.length > 12 && (
-            <Text size="xs" muted>
-              {t('firstTwelve')}
-            </Text>
-          )}
+            </Row>
+          ))}
         </Box>
       )}
-      {listed.length > 0 && (
-        <Box gap="xs" maxHeight={224} scroll="y">
-          {listed.map((item) => choice(item, false))}
-        </Box>
+      {!!older.length && (
+        <Collapsible
+          key={'earlier:' + name}
+          title={t('previousBots')}
+          open={reveal}
+          onChange={(value) => {
+            set(detail, '')
+            set(earlier, membership(read(earlier), name, value))
+          }}
+        >
+          {reveal && (
+            <Box gap="sm" paddingY="xs">
+              <Text size="xs" muted>
+                {t('previousBotsHint')}
+              </Text>
+              {answerGroup(
+                src,
+                true,
+                old.filter((o) => src.includedBots.includes(o.id)),
+              )}
+              {answerGroup(
+                src,
+                false,
+                old.filter((o) => src.excludedBots.includes(o.id)),
+              )}
+            </Box>
+          )}
+        </Collapsible>
       )}
-    </Stack>
+    </Box>
   )
 }
 
@@ -432,10 +332,10 @@ function settingsFor(s: Snapshot, src: Source) {
   const name = src.name
   const open = !read(collapsed).includes(name)
   const showing = read(conversations).includes(name)
-  const skipped = showing && src.all ? s.skipped.filter((r) => r.source === name) : []
-  function clearIfEditing() {
-    if (read(form).startsWith(name + '/') || read(confirming) === name) clearEditor()
+  function closeDetails() {
+    if (read(confirming) === name) set(confirming, '')
     if (read(detail).startsWith(name + '/')) set(detail, '')
+    set(earlier, membership(read(earlier), name, false))
   }
   const toggle = (
     <IconButton
@@ -444,93 +344,74 @@ function settingsFor(s: Snapshot, src: Source) {
       size="xs"
       label={t(open ? 'collapseRepo' : 'expandRepo', { name })}
       onPress={() => {
-        if (open) clearIfEditing()
+        if (open) closeDetails()
         set(collapsed, membership(read(collapsed), name, open))
       }}
     />
   )
-  return card([
-    <Stack gap="xs">
-      {repository(name, removeButton(name), toggle)}
-      {src.error && (
-        <Text size="sm" tone="warning">
-          {diagnostic(src.error)}
-        </Text>
-      )}
-    </Stack>,
-    read(confirming) === name && confirmRemove(name),
-    open && (
-      <Row gap="none">
-        <Box width="16%" maxWidth={48} shrink={false} />
-        <Box grow shrink minWidth={0} gap="sm" paddingY="sm">
-          <Switch
-            label={t('autoBots')}
-            checked={src.all}
-            disabled={locked()}
-            onChange={(value) => change({ action: 'default', source: name, value })}
-          />
-          {src.all && !!src.onlyBots && (
-            <Stack gap="xs">
-              <Text size="xs" muted>
-                {t('oldBots')}
-              </Text>
-              <Button
-                size="xs"
-                disabled={locked()}
-                variant="outline"
-                onPress={() => change({ action: 'expandBots', source: src.name })}
-              >
-                {t('moreBots')}
-              </Button>
-            </Stack>
-          )}
-
-          <Switch
-            key={'github:' + name}
-            label={t('autoProjects')}
-            checked={src.github}
-            disabled={locked()}
-            onChange={(value) => change({ action: 'github', source: name, value })}
-          />
-          <Collapsible
-            key={'conversations:' + name}
-            title={t('conversations')}
-            open={showing}
-            onChange={(value) => {
-              if (!value) clearIfEditing()
-              set(conversations, membership(read(conversations), name, value))
-            }}
-          >
-            {showing && (
-              <Box gap="sm" paddingY="xs">
-                {targetList(s, src, true)}
-                <Separator />
-                {targetList(s, src, false)}
-                {skipped.length > 0 && (
-                  <Text size="sm" muted>
-                    {t('skippedVersions')}
-                  </Text>
-                )}
-                {skipped.map((r) => (
-                  <Row wrap justify="between" align="center">
-                    <Text size="sm">{botOption(s, r.bot).name}</Text>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={locked()}
-                      onPress={() => change({ ...r, action: 'resume' })}
-                    >
-                      {t('undoSkip')}
-                    </Button>
-                  </Row>
-                ))}
-              </Box>
+  return (
+    <Box key={'package:' + name} gap="none" border radius="lg" background="card">
+      <Box gap="xs" background="muted" paddingX="sm" paddingY="sm" radius="md">
+        {repository(name, removeButton(name), toggle)}
+        {src.error && (
+          <Text size="sm" tone="warning">
+            {diagnostic(src.error)}
+          </Text>
+        )}
+        {read(confirming) === name && confirmRemove(name)}
+      </Box>
+      {open && (
+        <Row gap="none">
+          {/* Indent to the package name only when there is room for both switch labels. */}
+          <Box width={0} maxWidth={24} grow />
+          <Box width={288} grow shrink minWidth={0} gap="md" padding="md">
+            <Switch
+              label={t('autoBots')}
+              checked={src.all}
+              disabled={locked()}
+              onChange={(value) => change({ action: 'default', source: name, value })}
+            />
+            {src.all && !!src.onlyBots && (
+              <Stack gap="xs">
+                <Text size="xs" muted>
+                  {t('oldBots')}
+                </Text>
+                <Button
+                  size="xs"
+                  disabled={locked()}
+                  variant="outline"
+                  onPress={() => change({ action: 'expandBots', source: src.name })}
+                >
+                  {t('moreBots')}
+                </Button>
+              </Stack>
             )}
-          </Collapsible>
-        </Box>
-      </Row>
-    ),
-  ])
+
+            <Switch
+              key={'github:' + name}
+              label={t('autoProjects')}
+              checked={src.github}
+              disabled={locked()}
+              onChange={(value) => change({ action: 'github', source: name, value })}
+            />
+            <Box key={'answers:' + name} border radius="md" gap="none" paddingX="sm">
+              <Collapsible
+                key={'conversations:' + name}
+                title={t('conversations')}
+                open={showing}
+                onChange={(value) => {
+                  if (!value) closeDetails()
+                  set(conversations, membership(read(conversations), name, value))
+                }}
+              >
+                {showing && savedChats(s, src)}
+              </Collapsible>
+            </Box>
+          </Box>
+        </Row>
+      )}
+    </Box>
+  )
 }
 export function setup(ctx: PanelContext) {
   setupPanel(ctx)
@@ -548,14 +429,25 @@ export default function Settings() {
             {diagnostic(w)}
           </Text>
         ))}
-        <Row align="center" gap="sm">
-          <Box grow shrink minWidth={0}>
-            <Heading level={2}>{t('repositories')}</Heading>
-          </Box>
-          {addButton('source', t('addRepo'))}
+        <Row wrap align="center" justify="between" gap="sm">
+          <Heading level={2}>{t('repositories')}</Heading>
+          {!read(adding) && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={locked()}
+              onPress={() => {
+                clearNotice()
+                clearEditor()
+                set(adding, true)
+              }}
+            >
+              {t('addRepo')}
+            </Button>
+          )}
         </Row>
-        {read(form) === 'source' && addEditor()}
-        {!s.sources.length && !read(form) && <Text muted>{t('addSourceTip')}</Text>}
+        {read(adding) && addEditor()}
+        {!s.sources.length && !read(adding) && <Text muted>{t('addSourceTip')}</Text>}
         {sources.map((src) => settingsFor(s, src))}
       </Stack>
     )

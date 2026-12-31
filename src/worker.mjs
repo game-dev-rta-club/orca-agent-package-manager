@@ -175,10 +175,6 @@ export function start(orca, options = {}) {
       return navigate('settings', { source: target.source })
     return navigate('settings')
   })
-  orca.panels.handle('packages.candidates', (input, ctx) => {
-    accept(ctx)
-    return app.candidates(input.source, input.hostId)
-  })
   orca.panels.handle('packages.read', (input, ctx) => {
     const target = accept(ctx) === 'settings' && settingsTarget
     if (target) settingsTarget = undefined
@@ -190,20 +186,10 @@ export function start(orca, options = {}) {
   orca.panels.handle('packages.act', (input, ctx) => {
     if (
       accept(ctx) === 'settings' &&
-      ![
-        'add',
-        'remove',
-        'default',
-        'github',
-        'expandBots',
-        'toggle',
-        'clearBot',
-        'selectProject',
-        'ignoreProject',
-        'restoreProject',
-        'resume',
-        'resumeProject',
-      ].includes(input?.action)
+      !(input?.action === 'selectProject' && input.value === false) &&
+      !['add', 'remove', 'default', 'github', 'expandBots', 'clearBot', 'resume', 'resumeProject'].includes(
+        input?.action,
+      )
     )
       throw Error('依頼は通知画面から行ってください。')
     return run(async () => {

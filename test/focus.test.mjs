@@ -342,7 +342,7 @@ test('設定の後でもツールバーは通知パネルを直接開く。設�
   assert.deepEqual(f.navigation, Array(3).fill('packages.showNotifications'))
   assert.deepEqual(f.sent, [])
 })
-test('設定からは会話の回答を変更できるが、依頼を送信したりパネルを任意に指定したりはできない', async (t) => {
+test('設定では回答を解除できるが、会話の追加や依頼は通知からだけ行う', async (t) => {
   const f = await rig(t, {}, async () => {
     throw Error()
   })
@@ -352,9 +352,16 @@ test('設定からは会話の回答を変更できるが、依頼を送信し�
   assert.throws(() => act({ ...input, action: 'requestSetup' }, settingsCtx))
   assert.throws(() => act({ ...input, action: 'deferBot' }, settingsCtx))
   assert.throws(() => f.handlers['packages.navigate']({ panel: 'other' }, ctx))
-  const updated = await act({ ...input, action: 'toggle' }, settingsCtx)
+  assert.equal(f.handlers['packages.candidates'], undefined)
+  assert.throws(() => act({ ...input, action: 'toggle' }, settingsCtx))
+  assert.throws(() => act({ ...input, action: 'selectProject', value: true }, settingsCtx))
+  assert.throws(() => act({ ...input, action: 'ignoreProject' }, settingsCtx))
+  const updated = await act({ ...input, action: 'toggle' }, ctx)
   assert.equal(updated.error, undefined)
   assert.deepEqual(updated.data.sources[0].excludedBots, ['a'])
+  const cleared = await act({ ...input, action: 'clearBot', revision: updated.data.revision }, settingsCtx)
+  assert.equal(cleared.error, undefined)
+  assert.deepEqual(cleared.data.sources[0].excludedBots, [])
   assert.deepEqual(await f.handlers['packages.navigate']({ panel: 'settings', target: { add: true } }, ctx), {
     opened: false,
   })

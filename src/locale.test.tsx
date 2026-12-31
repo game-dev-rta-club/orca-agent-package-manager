@@ -126,7 +126,10 @@ for (const [locale, copy] of Object.entries(catalogs)) {
       {
         ...demo,
         bots: [bot],
-        sources: [{ ...demo.sources[0], includedBots: ['a'], targets: [] }],
+        botLabels: [{ id: 'prev', name: 'Design Studio' }],
+        sources: [
+          { ...demo.sources[0], includedBots: ['a', 'prev'], excludedBots: ['legacy-123abc'], targets: [] },
+        ],
         warnings: [interpolate(catalogs.ja.msgBotRecord, { name: botName }), 'unrecognized diagnostic'],
       },
       locale,
@@ -139,9 +142,19 @@ for (const [locale, copy] of Object.entries(catalogs)) {
       assert.ok(view.find({ label: copy.autoProjects }))
       await view.toggle({ type: 'Collapsible', testId: 'conversations:' + source })
       assert.ok(view.find({ text: copy.include }))
-      assert.ok(view.find({ text: copy.exclude }))
+      assert.equal(view.find({ text: copy.exclude }), null)
       assert.ok(view.find({ text: botName }))
-      await view.press({ label: copy.addRepo })
+      assert.ok(view.find({ text: 'Design Studio' }))
+      assert.ok(view.find({ text: copy.lastKnown }))
+      const earlier = { type: 'Collapsible' as const, testId: 'earlier:' + source }
+      assert.equal(view.find(earlier)?.props.title, copy.previousBots)
+      assert.equal(view.find({ text: '123abc' }), null)
+      await view.toggle(earlier)
+      assert.ok(view.find({ text: copy.exclude }))
+      assert.ok(view.find({ text: copy.previousBotsHint }))
+      assert.ok(view.find({ text: '123abc' }))
+      assert.equal(calls.length, 0)
+      await view.press({ text: copy.addRepo })
       await view.type({ label: copy.sourceRepo }, 'acme/skills', { submit: true })
       assert.equal(calls[0].source, 'acme/skills')
       assert.equal(calls[0].action, 'add')

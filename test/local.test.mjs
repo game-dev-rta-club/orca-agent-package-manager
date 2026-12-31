@@ -68,6 +68,148 @@ test('新規bot、除外、再開。設定は再起動後も残り、他のbot�
   assert.equal((await a.view()).state, 'install')
 })
 
+test('IDだけの回答を実名で補い、再起動と切断をまたいで保持する。保存名は依頼先に使わない', async (t) => {
+  const a = await create(t)
+  const local = { id: 'bot-a', name: 'ローカルの企画' }
+  const paired = { id: 'paired:mac:bot-a', name: 'デザイン（ノート）', paired: true }
+  const inactive = { id: 'paired:other:bot-a', name: '以前のデザイン（別端末）' }
+  await writeFile(join(a.root, 'bot-a/bot.json'), JSON.stringify(local))
+  await writeFile(join(a.root, 'bot-b/bot.json'), JSON.stringify({ id: 'bot-b', name: '未回答' }))
+  const config = await a.storage.get('packages.config.v1')
+  config.sources[0].includedBots = [local.id, paired.id, 'removed']
+  config.sources[0].excludedBots = [inactive.id]
+  const original = structuredClone(config)
+  let online = true
+  const roster = async () => {
+    if (!online) throw Error('offline')
+    return { localIds: ['bot-b'], paired: [paired], labels: [inactive] }
+  }
+  let writes = 0
+  const storage = {
+    get: async (key) => (await a.storage.get(key)) ?? null,
+    set: async (key, value) => {
+      if (key === 'packages.botLabels.v1') writes++
+      await a.storage.set(key, value)
+    },
+  }
+  const boot = () => manager(storage, { root: a.root, api: a.remote.api, remote: { roster } })
+  const first = await boot().snapshot()
+  assert.deepEqual(first.botLabels, [inactive, local, { id: paired.id, name: paired.name }])
+  assert.equal(
+    first.bots.some((b) => b.id === local.id || b.id === inactive.id),
+    false,
+  )
+  assert.deepEqual(await a.storage.get('packages.config.v1'), original)
+  online = false
+  await rm(join(a.root, 'bot-a/bot.json'))
+  const app = boot()
+  const later = await app.snapshot()
+  assert.deepEqual(later.botLabels, first.botLabels)
+  assert.deepEqual(later.bots, [])
+  assert.deepEqual(later.rows, [])
+  assert.equal(writes, 1)
+  assert.deepEqual(await a.storage.get('packages.config.v1'), original)
+  await assert.rejects(
+    app.act({
+      action: 'requestBot',
+      revision: 0,
+      source: src,
+      bot: paired.id,
+      version: first.sources[0].version,
+    }),
+    /対象のbotが見つかりません/,
+  )
+  online = true
+  paired.name = '新しい名前（ノート）'
+  const next = await app.snapshot(true)
+  assert.equal(next.botLabels.find((b) => b.id === paired.id).name, paired.name)
+  assert.equal(writes, 2)
+  await app.act({ action: 'clearBot', revision: 0, source: src, bot: inactive.id })
+  const cleared = await app.snapshot()
+  assert.equal(
+    cleared.botLabels.some((b) => b.id === inactive.id),
+    false,
+  )
+  assert.deepEqual(cleared.sources[0].includedBots, original.sources[0].includedBots)
+  await app.act({ action: 'remove', revision: cleared.revision, source: src })
+  assert.deepEqual((await app.snapshot()).botLabels, [])
+  assert.deepEqual(await storage.get('packages.botLabels.v1'), [])
+})
+
+test('Orcaだけが持つ名前を表示に使い、複数のパッケージの最後の回答を消した時点で忘れる', async (t) => {
+  const a = await create(t)
+  const config = await a.storage.get('packages.config.v1')
+  const label = { id: 'paused', name: '制作メモ' }
+  config.sources[0].includedBots = [label.id]
+  config.sources.push({
+    ...config.sources[0],
+    name: 'other/skills',
+    all: false,
+    includedBots: [],
+    excludedBots: [label.id],
+  })
+  const app = manager(a.storage, {
+    root: a.root,
+    api: a.remote.api,
+    remote: { roster: async () => ({ localIds: [], paired: [], labels: [label] }) },
+  })
+  const first = await app.snapshot()
+  assert.deepEqual(first.botLabels, [label])
+  assert.deepEqual(first.bots, [])
+  await app.act({ action: 'clearBot', revision: first.revision, source: src, bot: label.id })
+  const second = await app.snapshot()
+  assert.deepEqual(second.botLabels, [label])
+  await app.act({ action: 'clearBot', revision: second.revision, source: 'other/skills', bot: label.id })
+  assert.deepEqual((await app.snapshot()).botLabels, [])
+})
+
+test('名前を記録できなくても確認できた表示名と回答を返す', async (t) => {
+  const a = await create(t)
+  const local = { id: 'bot-a', name: '制作メモ' }
+  await writeFile(join(a.root, 'bot-a/bot.json'), JSON.stringify(local))
+  const config = await a.storage.get('packages.config.v1')
+  config.sources[0].excludedBots = [local.id]
+  let attempts = 0
+  const app = manager(
+    {
+      get: a.storage.get,
+      set: async (key) => {
+        assert.equal(key, 'packages.botLabels.v1')
+        attempts++
+        throw Error('quota')
+      },
+    },
+    { root: a.root, api: a.remote.api },
+  )
+  const data = await app.snapshot()
+  assert.equal(attempts, 1)
+  assert.deepEqual(data.botLabels, [local])
+  assert.deepEqual(data.sources[0].excludedBots, [local.id])
+})
+
+test('名前の記録が読めないときも設定はそのまま。通知と回答の解除を妨げない', async (t) => {
+  const a = await create(t)
+  await a.app.act({ action: 'toggle', source: src, revision: 0, bot: 'bot-a', value: false })
+  const app = manager(
+    {
+      get: async (key) => {
+        if (key === 'packages.botLabels.v1') throw Error('read failure')
+        return a.storage.get(key)
+      },
+      set: async (key, value) => {
+        assert.notEqual(key, 'packages.botLabels.v1')
+        await a.storage.set(key, value)
+      },
+    },
+    { root: a.root, api: a.remote.api },
+  )
+  const snapshot = await app.snapshot()
+  assert.deepEqual(snapshot.sources[0].excludedBots, ['bot-a'])
+  assert.equal(snapshot.rows.find((r) => r.bot === 'bot-b').state, 'install')
+  await app.act({ action: 'clearBot', source: src, revision: snapshot.revision, bot: 'bot-a' })
+  assert.deepEqual((await app.snapshot()).sources[0].excludedBots, [])
+})
+
 test('別端末での直接配置と更新を確認し、除外・最新版・スキップ・再開・未確認を区別する', async (t) => {
   const a = await create(t)
   const paired = { id: 'paired:mac:bot-a', name: 'Mac', paired: true }
