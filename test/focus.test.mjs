@@ -319,6 +319,21 @@ test('ローカルのプロジェクト名は表示に使い、名前がない�
 })
 
 const settingsCtx = { ...ctx, panel: { ...ctx.panel, contributionId: 'settings' } }
+test('削除直後に設定を開くとbot一覧だけを取り直し、同名のbotに回答を引き継がない', async (t) => {
+  let localIds = ['a', 'b']
+  const f = await rig(t, { roster: async () => ({ localIds, paired: [] }) })
+  const initial = (await f.request('toggle', { value: false })).data
+  assert.deepEqual(initial.botLabels, [{ id: 'a', name: '同名' }])
+  const before = initial.sources[0]
+  localIds = ['b']
+  f.repo.change(45)
+  const current = await f.handlers['packages.read']({ refresh: false }, settingsCtx)
+  assert.deepEqual(current.bots, [{ id: 'b', name: '同名' }])
+  assert.deepEqual(current.botLabels, [])
+  assert.equal(current.sources[0].version, before.version)
+  assert.equal(current.revision, initial.revision)
+  assert.deepEqual(f.sent, [])
+})
 test('設定の後でもツールバーは通知パネルを直接開く。設定へのショートカットだけが最初の読み込みに届く', async (t) => {
   const panels = []
   const f = await rig(t, {}, async (id) => {

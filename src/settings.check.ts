@@ -26,15 +26,12 @@ export default defineCheck({
   saved: settings(
     {
       ...demo,
-      bots: [
-        { id: 'a', name: 'ゲームの仕様を一緒に整理する（デスクトップ）' },
-        { id: 'b', name: 'test' },
-      ],
+      bots: [{ id: 'a', name: 'ゲームの仕様を一緒に整理する（デスクトップ）' }],
       sources: [
         {
           ...sample.sources[0],
           includedBots: ['a', 'past-1', 'past-2', 'past-3', 'past-4', 'past-5', 'past-6', 'b'],
-          excludedBots: [],
+          excludedBots: ['test2'],
           targets: [],
           excludedProjects: [],
         },
@@ -56,6 +53,7 @@ export default defineCheck({
   missing: settings(
     {
       ...demo,
+      bots: [...demo.bots, { id: 'unknown-id', name: 'unknown-id' }],
       botLabels: [{ id: 'unavailable-id', name: 'ゲームデザイン（MacBook）' }],
       skipped: [{ ...demo.rows[1], state: 'skipped' }],
       sources: [

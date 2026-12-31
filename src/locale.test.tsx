@@ -125,7 +125,7 @@ for (const [locale, copy] of Object.entries(catalogs)) {
       settings,
       {
         ...demo,
-        bots: [bot],
+        bots: [bot, { id: 'legacy-123abc', name: 'legacy-123abc' }],
         botLabels: [{ id: 'prev', name: 'Design Studio' }],
         sources: [
           { ...demo.sources[0], includedBots: ['a', 'prev'], excludedBots: ['legacy-123abc'], targets: [] },

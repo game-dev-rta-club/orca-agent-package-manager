@@ -188,6 +188,7 @@ test('Orcaの一覧にあるbotを端末に対応付け、停止・曖昧な端�
   const { remote } = rig(available)
   assert.deepEqual(await remote.roster(), {
     localIds: [id],
+    unreachableHosts: [],
     labels: [
       { id, name: bot.name },
       { id: host, name: bot.name },
@@ -209,6 +210,20 @@ test('Orcaの一覧にあるbotを端末に対応付け、停止・曖昧な端�
   const unnamed = rig({ 'bot list': { bots: [{ ...bot, name: id, server: { on: 'MacBook' } }] } })
   assert.deepEqual((await unnamed.remote.roster()).paired, [{ id: remoteId, name: remoteId, paired: true }])
   assert.deepEqual((await rig({ 'environment list': { environments: [] } }).remote.roster()).localIds, [id])
+})
+test('一覧が空の端末と応答がなかった端末を区別し、不完全な一覧は採用しない', async () => {
+  const { remote } = rig({
+    'environment list': {
+      environments: [
+        { id: host, name: 'MacBook' },
+        { id: chat, name: 'Desktop' },
+      ],
+    },
+    'bot list': { bots: [], unreachable: [{ name: 'Desktop' }] },
+  })
+  assert.deepEqual((await remote.roster()).unreachableHosts, [chat])
+  const partial = rig({ 'bot list': { bots: [], truncated: true } })
+  await assert.rejects(partial.remote.roster(), /一覧/)
 })
 test('ローカルは選択したプロジェクトの独立した作業場所に既定のagentを起動', async () => {
   const { sender, calls, workspaces } = rig()

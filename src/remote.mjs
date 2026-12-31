@@ -80,10 +80,16 @@ export function pairedProjects(exe, run = cli) {
   // Only list bots whose address maps unambiguously to a pairing on this Mac.
   async function roster() {
     const signal = AbortSignal.timeout(5000)
-    const [paired, { bots }] = await Promise.all([
+    const [paired, { bots, unreachable = [], truncated }] = await Promise.all([
       hosts(signal),
       read(['bot', 'list', '--environment', 'local'], signal),
     ])
+    if (truncated) throw Error('Orcaでbotの一覧を取得できません。再確認してください。')
+    // Orca reports unreachable servers by name, even if --on requires an ID.
+    // A missing bot on one of these hosts is not evidence of deletion.
+    const unreachableHosts = paired
+      .filter((host) => unreachable.some((server) => server.name === host.name))
+      .map((host) => host.id)
     const localIds = []
     const out = []
     const labels = []
@@ -92,7 +98,7 @@ export function pairedProjects(exe, run = cli) {
       const offline = bot.paused || bot.chats?.home === false
       if (!bot.server) {
         // Orca may still know the name while local metadata is unavailable.
-        if (bot.name !== bot.id) labels.push({ id: bot.id, name: bot.name })
+        labels.push({ id: bot.id, name: bot.name })
         if (!offline) localIds.push(bot.id)
         continue
       }
@@ -103,9 +109,9 @@ export function pairedProjects(exe, run = cli) {
       // An ID fallback must not replace a previously confirmed display name.
       const name = bot.name === bot.id ? id : bot.name + '（' + host.name + '）'
       if (!offline) out.push({ id, name, paired: true })
-      else if (name !== id) labels.push({ id, name })
+      else labels.push({ id, name })
     }
-    return { localIds, paired: out, labels }
+    return { localIds, paired: out, labels, unreachableHosts }
   }
   // A paired workspace may be absent from workspace.list. Resolve it on the
   // paired machine. Paths and chat data stay out of storage and panel events.

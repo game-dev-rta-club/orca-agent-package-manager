@@ -241,23 +241,23 @@ function answerGroup(src: Source, yes: boolean, items: Answer[]) {
 function savedChats(s: Snapshot, src: Source) {
   const name = src.name
   const names = new Map((s.botLabels || []).map((bot) => [bot.id, bot.name]))
-  const live = new Map(s.bots.filter((b) => b.name?.trim() && b.name !== b.id).map((b) => [b.id, b.name]))
+  const live = new Map(s.bots.map((b) => [b.id, b.name?.trim() && b.name !== b.id ? b.name : '']))
   const older: string[] = []
   function bots(ids: string[]): Answer[] {
     const result: Answer[] = []
     for (const id of ids) {
       const label = live.get(id) || names.get(id)
-      if (label) result.push({ id, name: label, remembered: !live.has(id) })
-      else older.push(id)
+      if (label) result.push({ id, name: label, remembered: !live.get(id) })
+      else if (live.has(id) || names.has(id)) older.push(id)
     }
     return result
   }
   const included = [...bots(src.includedBots), ...src.targets]
   const excluded = [...bots(src.excludedBots), ...src.excludedProjects]
-  const skipped = src.all ? s.skipped.filter((r) => r.source === name) : []
+  const skipped = src.all ? s.skipped.filter((r) => r.source === name && live.has(r.bot)) : []
   const reveal = read(earlier).includes(name)
-  // Old versions kept IDs only. Keep these answers reversible without
-  // listing anonymous entries among the chats someone can recognize.
+  // Only a bot still on the roster can have an ID-only entry. Never expose
+  // deleted bots through the earlier choices disclosure.
   const old = reveal
     ? older.map((id, index) => {
         const short = id.slice(-6)

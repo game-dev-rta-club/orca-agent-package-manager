@@ -22,10 +22,11 @@ const defaults = () => ({
 const key = 'packages.config.v1'
 const botLabelKey = 'packages.botLabels.v1'
 
-// A saved answer can outlive an Orca pairing. Keep only display names for
-// bots with answers, keyed by the full local or paired ID. Never route by name.
-async function savedBotLabels(storage, sources, known) {
+// Saved choices outlive their bots. Retain names only while registered or
+// temporarily unreachable. A failed read (null) cannot confirm any deletions.
+async function savedBotLabels(storage, sources, known, unreachableHosts = []) {
   const ids = new Set(sources.flatMap((s) => [...s.includedBots, ...s.excludedBots]))
+  const registered = new Set(known.map((bot) => bot.id))
   const saved = await storage.get(botLabelKey).then(
     (value) => value ?? [],
     () => null,
@@ -33,13 +34,18 @@ async function savedBotLabels(storage, sources, known) {
   const names = new Map()
   for (const entry of [...(Array.isArray(saved) ? saved : []), ...known]) {
     const { id, name } = entry || {}
-    if (ids.has(id) && typeof name === 'string' && name.trim() && name !== id) names.set(id, name)
+    if (!ids.has(id) || typeof name !== 'string' || !name.trim() || name === id) continue
+    if (registered.has(id) || unreachableHosts === null || unreachableHosts.includes(pairedHost(id)))
+      names.set(id, name)
   }
   const labels = [...names].map(([id, name]) => ({ id, name }))
   // Losing a display cache must never prevent checking or clearing an answer.
   if (saved !== null && JSON.stringify(labels) !== JSON.stringify(saved))
     await storage.set(botLabelKey, labels).catch(() => {})
-  return labels
+  // A registered bot with no name (even a paused one) can still be identified
+  // by ID. Project these entries to Settings without persisting placeholders.
+  const unnamed = [...registered].filter((id) => ids.has(id) && !names.has(id))
+  return labels.concat(unnamed.map((id) => ({ id, name: '' })))
 }
 
 // Older versions stored repo names, not Orca project IDs. Keep explicit registrations
@@ -142,19 +148,26 @@ export function manager(
   let roster
   async function allBots(force = false) {
     const local = await listBots(root)
-    // Local identities are still useful when the CLI cannot reach a bot.
     local.labels = local.bots.map(({ id, name }) => ({ id, name }))
     if (!remote?.roster) return local
     try {
       if (force || !roster || clock() - roster.at > 60000) {
         roster = { at: clock(), ...(await remote.roster()) }
       }
+      // A deleted bot can leave its folder behind. Use the CLI for membership,
+      // including paused bots, and local files only to fill in a registered name.
+      const labels = roster.labels || []
+      const registered = new Set([...roster.localIds, ...labels.map((b) => b.id)])
+      const files = local.labels.filter((b) => registered.has(b.id))
+      local.labels = [...files, ...labels, ...roster.paired]
+      local.unreachableHosts = roster.unreachableHosts
       local.bots = local.bots.filter((b) => roster.localIds.includes(b.id))
       local.bots.push(...roster.paired)
-      local.labels = [...(roster.labels || []), ...local.labels, ...roster.paired]
     } catch {
       roster = undefined
       local.bots = []
+      local.labels = []
+      local.unreachableHosts = null
       local.warnings.push('Orcaでbotの一覧を取得できません。再確認してください。')
     }
     return local
@@ -348,10 +361,10 @@ export function manager(
       if (roster.paired.length) report?.(scanLine([]))
       roster = undefined
     }
-    const { bots, warnings, labels } = c.sources.length
+    const { bots, warnings, labels, unreachableHosts } = c.sources.length
       ? await allBots(refreshRoster)
       : { bots: [], warnings: [], labels: [] }
-    const botLabels = await savedBotLabels(storage, c.sources, labels)
+    const botLabels = await savedBotLabels(storage, c.sources, labels, unreachableHosts)
     const packages = new Map()
     const rows = [],
       sources = []

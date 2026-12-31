@@ -1148,7 +1148,7 @@ test('設定済みの会話はリポジトリごとにひとつ。対象と対�
 test('配布元が1つでも開閉でき、会話の再確認時でも名前がないbotのIDは詳細だけで表示する', async () => {
   const id = '00000000-0000-0000-0000-123456789abc'
   const src = { ...demo.sources[0], includedBots: [id], targets: [] }
-  const init = { ...demo, sources: [src] }
+  const init = { ...demo, sources: [src], bots: [{ id, name: id }] }
   const { view, calls, finish } = await showSettings(init)
   await view.press({ label: src.name + ' の設定を閉じる' })
   assert.equal(view.find({ type: 'Switch' }), null)
@@ -1198,10 +1198,8 @@ test('表示名のない以前の回答をまとめ、同じID末尾でも端末
   const { view, calls, finish } = await showSettings({
     ...demo,
     sources: [source],
-    bots: [
-      { id: ids[0], name: '' },
-      { id: ids[1], name: ids[1] },
-    ],
+    bots: [{ id: ids[0], name: ids[0] }],
+    botLabels: [{ id: ids[1], name: '' }],
   })
   const older = { type: 'Collapsible', testId: 'earlier:' + source.name }
   await view.toggle(conversations())
@@ -1228,7 +1226,14 @@ test('名前が取れないbotが複数いても短い表示で区別し、選�
   const a = '00000000-1234-5678-1234-000000123abc',
     b = '00000000-1234-5678-1234-000000456def'
   const source = { ...demo.sources[0], includedBots: [a, b] }
-  const { view, calls, finish } = await showSettings({ ...demo, sources: [source] })
+  const { view, calls, finish } = await showSettings({
+    ...demo,
+    sources: [source],
+    bots: [
+      { id: a, name: a },
+      { id: b, name: b },
+    ],
+  })
   await view.toggle(conversations())
   for (const id of [a, b]) assert.equal(view.find({ text: id }), null)
   assert.equal(view.find({ text: /名前不明|123abc|456def/ }), null)
@@ -1242,6 +1247,40 @@ test('名前が取れないbotが複数いても短い表示で区別し、選�
     calls.map((c) => [c.action, c.bot]),
     [['clearBot', b]],
   )
+  await finish()
+})
+test('削除済みのbotは両方の回答・以前の回答・スキップに出さず、稼働中のbotやプロジェクトは残す', async () => {
+  const source = { ...demo.sources[0], includedBots: ['a', 'deleted-id'], excludedBots: ['b', 'old-id'] }
+  const initial = {
+    ...demo,
+    sources: [source],
+    bots: [
+      { id: 'a', name: 'test' },
+      { id: 'b', name: 'test2' },
+    ],
+    skipped: [{ ...demo.rows[1], state: 'skipped' as const }],
+  }
+  const { view, calls, finish } = await showSettings(initial)
+  await view.toggle(conversations())
+  assert.ok(view.find({ text: 'test' }))
+  assert.ok(view.find({ text: 'test2' }))
+  assert.ok(view.find({ text: 'スキップを取り消す' }))
+  const after = { ...initial, bots: [{ id: 'a', name: 'test' }] }
+  await view.post('packages.changed', after)
+  assert.ok(view.find({ text: 'test' }))
+  assert.ok(view.find({ text: 'ゲーム試作' }))
+  assert.equal(view.find({ text: /test2|対象にしない|スキップ/ }), null)
+  assert.equal(view.find({ testId: 'earlier:' + source.name }), null)
+  assert.equal(view.find({ testId: 'clear:bot:' + source.name + ':b' }), null)
+  await view.post('packages.changed', {
+    ...after,
+    bots: [],
+    sources: [{ ...source, targets: [] }],
+  })
+  assert.equal(view.find({ text: /対象に|以前のbot|test/ }), null)
+  assert.ok(view.find({ text: 'まだ回答はありません。' }))
+  assert.equal(view.findAll({ type: 'Collapsible' }).length, 1)
+  assert.deepEqual(calls, [])
   await finish()
 })
 test('対象外のプロジェクトの回答を消す。同じ名前のbotは変更しない', async () => {

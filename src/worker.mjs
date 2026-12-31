@@ -103,7 +103,7 @@ export function start(orca, options = {}) {
     const context = await orca.host.call('workspace.readContext', {})
     return context?.workspaceId || ''
   }
-  async function scan(force = false) {
+  async function scan(force = false, refreshRoster = false) {
     if (force || !epoch) {
       const before = epoch
       const active = await readActive().catch(() => '')
@@ -122,7 +122,7 @@ export function start(orca, options = {}) {
       (fn) => {
         complete = fn
       },
-      force || latest?.scope.kind === 'loading',
+      refreshRoster || force || latest?.scope.kind === 'loading',
     )
     if (!current()) {
       if (stopped) return
@@ -176,10 +176,13 @@ export function start(orca, options = {}) {
     return navigate('settings')
   })
   orca.panels.handle('packages.read', (input, ctx) => {
-    const target = accept(ctx) === 'settings' && settingsTarget
+    const settings = accept(ctx) === 'settings'
+    const target = settings && settingsTarget
     if (target) settingsTarget = undefined
     return run(async () => {
-      const snapshot = await scan(input?.refresh === true)
+      // Reopening Settings should reflect a deletion immediately, without
+      // invalidating the package and project caches on GitHub.
+      const snapshot = await scan(input?.refresh === true, settings)
       return target ? { ...snapshot, settingsTarget: target } : snapshot
     })
   })

@@ -41,7 +41,9 @@ Orca will show the publisher, version and requested permissions. Check that the 
 
 Open **Settings → Packages (repositories)**, then expand **Configured chats** under a package. The robot and folder icons identify bots and projects. Select an icon for details or **−** to clear just that choice. Make new choices in the notifications panel. Removing a source leaves installed files in place.
 
-If a bot disconnects, Settings shows its last known name. **Earlier bot choices** keeps older entries that have only an ID out of the main list. Expand it to check an ID or clear the choice. The plugin uses live Orca data to verify a recipient before sending a request.
+Opening Settings refreshes the Orca bot list. Deleted bots disappear from **Configured chats**. Their choices and request history stay on your Mac. A new bot with the same name gets its own choices because Orca gives it a different ID.
+
+Paused bots stay visible. While a paired Mac is offline, Settings shows the last known names from that Mac. Expand **Earlier bot choices** to check IDs for bots still on the list without a display name. The plugin verifies recipients with live Orca data before sending a request.
 
 ## Remove a package or undo an update
 

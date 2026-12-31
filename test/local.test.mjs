@@ -82,7 +82,7 @@ test('IDだけの回答を実名で補い、再起動と切断をまたいで保
   let online = true
   const roster = async () => {
     if (!online) throw Error('offline')
-    return { localIds: ['bot-b'], paired: [paired], labels: [inactive] }
+    return { localIds: ['bot-b'], paired: [paired], labels: [inactive, local] }
   }
   let writes = 0
   const storage = {
@@ -94,7 +94,7 @@ test('IDだけの回答を実名で補い、再起動と切断をまたいで保
   }
   const boot = () => manager(storage, { root: a.root, api: a.remote.api, remote: { roster } })
   const first = await boot().snapshot()
-  assert.deepEqual(first.botLabels, [inactive, local, { id: paired.id, name: paired.name }])
+  assert.deepEqual(first.botLabels, [local, inactive, { id: paired.id, name: paired.name }])
   assert.equal(
     first.bots.some((b) => b.id === local.id || b.id === inactive.id),
     false,
@@ -134,6 +134,71 @@ test('IDだけの回答を実名で補い、再起動と切断をまたいで保
   await app.act({ action: 'remove', revision: cleared.revision, source: src })
   assert.deepEqual((await app.snapshot()).botLabels, [])
   assert.deepEqual(await storage.get('packages.botLabels.v1'), [])
+})
+
+test('削除済みのbotは保存名やフォルダが残っても表示せず、回答・スキップ・依頼履歴は変更しない', async (t) => {
+  const a = await create(t)
+  const local = { id: 'bot-a', name: 'test' }
+  const gone = { id: 'paired:desktop:bot-a', name: 'test2' }
+  const offline = { id: 'paired:laptop:bot-a', name: 'スケッチ' }
+  const paused = { id: 'paused', name: '一時停止中' }
+  await writeFile(join(a.root, 'bot-a/bot.json'), JSON.stringify(local))
+  await writeFile(join(a.root, 'bot-b/bot.json'), JSON.stringify({ id: 'bot-b', name: local.name }))
+  const config = await a.storage.get('packages.config.v1')
+  Object.assign(config.sources[0], {
+    includedBots: [local.id, paused.id, 'only-an-old-id'],
+    excludedBots: [gone.id, offline.id],
+    skipped: { [local.id]: 'v1' },
+    requests: { ['bot:' + local.id]: { at: 123, state: 'install' } },
+  })
+  const original = structuredClone(config)
+  await a.storage.set('packages.botLabels.v1', [local, gone, offline])
+  let roster = { localIds: ['bot-b'], paired: [], labels: [paused], unreachableHosts: ['laptop'] }
+  const boot = () =>
+    manager(a.storage, {
+      root: a.root,
+      api: a.remote.api,
+      remote: {
+        roster: async () => {
+          if (!roster) throw Error('offline')
+          return roster
+        },
+      },
+    })
+  const current = await boot().snapshot()
+  assert.deepEqual(current.botLabels, [offline, paused])
+  assert.deepEqual(current.bots, [{ id: 'bot-b', name: local.name }])
+  assert.equal(current.rows[0].state, 'install')
+  assert.deepEqual(await a.storage.get('packages.botLabels.v1'), [offline, paused])
+  roster = null
+  const failed = await boot().snapshot()
+  assert.deepEqual(failed.botLabels, current.botLabels)
+  assert.deepEqual(failed.rows, [])
+  // The laptop now answers with an empty roster. The restored local ID regains its own choice.
+  roster = { localIds: [local.id], paired: [], labels: [paused], unreachableHosts: [] }
+  const recovered = await boot().snapshot()
+  assert.deepEqual(recovered.botLabels, [paused, local])
+  assert.deepEqual(recovered.sources[0].includedBots, original.sources[0].includedBots)
+  assert.deepEqual(await a.storage.get('packages.config.v1'), original)
+  assert.deepEqual(a.remote.writes, [])
+})
+
+test('名前がIDのままの一時停止中のbotも、登録がある間だけ回答を表示する', async (t) => {
+  const a = await create(t)
+  const id = 'paired:other:unnamed'
+  const config = await a.storage.get('packages.config.v1')
+  config.sources[0].excludedBots = [id]
+  const listed = { localIds: [], paired: [], labels: [{ id, name: id }] }
+  const app = manager(a.storage, {
+    root: a.root,
+    api: a.remote.api,
+    remote: { roster: async () => listed },
+  })
+  assert.deepEqual((await app.snapshot()).botLabels, [{ id, name: '' }])
+  assert.equal(await a.storage.get('packages.botLabels.v1'), undefined)
+  listed.labels = []
+  assert.deepEqual((await app.snapshot(true)).botLabels, [])
+  assert.deepEqual((await a.storage.get('packages.config.v1')).sources[0].excludedBots, [id])
 })
 
 test('Orcaだけが持つ名前を表示に使い、複数のパッケージの最後の回答を消した時点で忘れる', async (t) => {
