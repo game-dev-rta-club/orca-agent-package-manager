@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 2,
+  "id": "agent-package-manager",
+  "name": "orca-agent-package-manager",
+  "version": "0.13.0",
+  "description": "Check for skill updates in Orca. Ask a bot to install selected packages or an agent to open project pull requests.",
+  "icon": "assets/package.png",
+  "repository": "https://github.com/game-dev-rta-club/orca-agent-package-manager",
+  "engines": { "orca": ">=1.4.314" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:launch" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "panel",
+        "title": "Packages",
+        "icon": "package",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      },
+      {
+        "id": "settings",
+        "title": "Package Settings",
+        "icon": "settings",
+        "entry": "src/settings.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [{ "id": "notice", "text": "Packages", "command": "packages.open" }],
+    "commands": [
+      { "id": "packages.open", "title": "Packages — Open notifications" },
+      { "id": "packages.refresh", "title": "Packages — Check for updates" }
+    ],
+    "events": [{ "on": "workspace.changed" }]
+  }
+}

@@ -1,0 +1,242 @@
+import { skillNames, fingerprint, reference, readReference } from './references.mjs'
+import { homedir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { lstat, realpath, mkdir, readdir, readFile, rename, rm, writeFile, chmod } from 'node:fs/promises'
+import { keyFor, blobId, download, readLock, lockFor } from './github.mjs'
+
+export const botRoot = join(homedir(), '.orca', 'bots')
+const stat = (file) =>
+  lstat(file).catch((e) => {
+    if (e.code !== 'ENOENT') throw e
+  })
+const lockPath = (bot, pkg) => join(bot.dir, '.orca-agent-package-manager', keyFor(pkg.name) + '.json')
+async function directory(path, optional = false) {
+  const s = await stat(path)
+  if (!s && optional) return false
+  if (!s?.isDirectory() || (await realpath(path)) !== path)
+    throw Error('リンクまたは不正なフォルダのため変更できません。')
+  return true
+}
+async function regular(file) {
+  const s = await stat(file)
+  if (!s?.isFile() || s.size > 2 * 1024 * 1024 || s.nlink > 1)
+    throw Error('通常のファイル以外が含まれています。')
+  return readFile(file)
+}
+async function identity(dir) {
+  await directory(dir)
+  const { id, name } = JSON.parse(await regular(join(dir, 'bot.json')))
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id) || typeof name !== 'string') throw Error('bot情報を確認できません。')
+  return { id, name, dir }
+}
+
+export async function listBots(root = botRoot) {
+  const bots = [],
+    warnings = []
+  if (!(await directory(root, true))) return { bots, warnings }
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const dir = join(root, entry.name)
+    if (!(await stat(join(dir, 'bot.json')))) continue
+    try {
+      bots.push(await identity(dir))
+    } catch {
+      warnings.push(entry.name + ' のbot情報を確認できません。')
+    }
+  }
+  return {
+    bots: bots.filter((b) => {
+      if (bots.filter((x) => x.id === b.id).length === 1) return true
+      warnings.push(b.name + ' のbot IDが重複しています。')
+      return false
+    }),
+    warnings,
+  }
+}
+
+async function filesAt(base, name) {
+  const result = []
+  async function walk(path) {
+    for (const e of await readdir(join(base, path), { withFileTypes: true })) {
+      const rel = path + '/' + e.name
+      if (e.isDirectory()) {
+        await walk(rel)
+        continue
+      }
+      if (!e.isFile() || result.length >= 500) throw Error(name + ' に未管理のファイルかリンクがあります。')
+      const file = join(base, rel)
+      result.push({
+        path: rel.normalize('NFC'),
+        sha: blobId(await regular(file)),
+        mode: (await lstat(file)).mode & 0o111 ? '100755' : '100644',
+      })
+    }
+  }
+  await walk(name)
+  return result
+}
+
+// Old queued requests still use the original on-disk lock and may only apply
+// against that exact baseline. New notifications only inspect the files.
+export function inspectLocal(bot, pkg, transaction = false) {
+  return scan(bot, pkg, transaction)
+}
+export async function inspectInstalled(bot, pkg, storage, save = true) {
+  const key = 'packages.skills.v1.' + bot.id
+  const records = (await storage.get(key)) ?? {}
+  const prior = records[pkg.name]
+  const result = await scan(bot, pkg, false, records)
+  if (save && result.record && JSON.stringify(result.record) !== JSON.stringify(prior))
+    await storage.set(key, { ...records, [pkg.name]: result.record })
+  const { record, ...status } = result
+  return status
+}
+
+async function scan(bot, pkg, transaction, records) {
+  if ((await identity(bot.dir)).id !== bot.id) throw Error('botが変更されました。')
+  const base = join(bot.dir, 'skills'),
+    file = lockPath(bot, pkg)
+  const metadata = await directory(dirname(file), true)
+  if (metadata && !transaction && (await stat(join(dirname(file), 'pending'))))
+    throw Error(
+      '処理中または中断された更新があります。.orca-agent-package-manager/pending を確認してください。',
+    )
+  const disk = metadata && (await stat(file)) ? reference(readLock(await regular(file), pkg.name)) : null
+  const wanted = reference(pkg)
+  const history = records?.[pkg.name]
+  let old = readReference(history?.installed) ?? disk
+  const recent = (history?.recent ?? []).map(readReference)
+  const names = [...new Set([...wanted.skills, ...(old?.skills ?? [])].map(([name]) => name))]
+  const overlaps = (n) => names.some((x) => x.toLowerCase() === n.toLowerCase())
+  for (const [source, info] of Object.entries(records ?? {})) {
+    if (source !== pkg.name && info.installed?.skills.some(([name]) => overlaps(name)))
+      throw Error(source + ' が同じ名前のスキルを管理しています。')
+  }
+  if (metadata) {
+    for (const name of await readdir(dirname(file))) {
+      if (!/^[a-f0-9]{16}\.json$/.test(name) || join(dirname(file), name) === file) continue
+      const raw = await regular(join(dirname(file), name))
+      const other = readLock(raw, JSON.parse(raw).name)
+      if (skillNames(other.files).some(overlaps))
+        throw Error(other.name + ' が同じ名前のスキルを管理しています。')
+    }
+  }
+  const actual = new Map(),
+    linked = []
+  if (await directory(base, true)) {
+    const entries = await readdir(base)
+    for (const name of names) {
+      const path = join(base, name)
+      if ((await stat(path))?.isSymbolicLink()) {
+        // Existing Orca project links belong to their source, never replace them.
+        const resolved = await realpath(path).catch(() => null)
+        const expected = pkg.files.filter((f) => f.path.startsWith(name + '/'))
+        if (!resolved?.endsWith('/skills/' + name) || old || !expected.length)
+          throw Error(name + ' のリンク先を確認してください。')
+        const files = await filesAt(dirname(resolved), name)
+        if (fingerprint(files) !== fingerprint(expected))
+          throw Error(name + ' のリンク先に差分があります。リンク先で更新してください。')
+        linked.push(name)
+        continue
+      }
+      if (!(await directory(path, true))) continue
+      if (!entries.includes(name)) throw Error(name + ' の大文字と小文字が競合しています。')
+      actual.set(name, fingerprint(await filesAt(base, name)))
+    }
+  }
+  const present = [...actual.keys()]
+  if (linked.length) {
+    if (linked.length !== names.length)
+      throw Error('一部が外部リンクです。リンク先と導入状況をご確認ください。')
+    return { state: 'linked', from: pkg.head, names, present }
+  }
+
+  const exact = (ref) =>
+    ref && actual.size === ref.skills.length && ref.skills.every(([name, hash]) => actual.get(name) === hash)
+  // A request is never proof of installation. Even when a previous release
+  // was requested just before HEAD moved, only accept a complete file match.
+  if (records && exact(wanted))
+    return { state: 'current', from: wanted.head, names, present, record: { installed: wanted } }
+  const matched = recent.find(exact)
+  if (matched) old = matched
+  else if (exact(disk) || (disk?.version === wanted.version && !exact(old))) old = disk
+  const expected = new Map((old || wanted).skills)
+  for (const [name, hash] of actual) {
+    if (hash !== expected.get(name)) throw Error(name + ' に独自の変更があります。上書きしません。')
+  }
+  const state = !old
+    ? present.length === names.length
+      ? 'adopt'
+      : 'install'
+    : old.version !== pkg.version
+      ? 'update'
+      : present.length < names.length
+        ? 'repair'
+        : 'current'
+  const result = { state, from: old?.head ?? null, names, present }
+  if (records) {
+    // A queued bot can still be copying the previous offer after a refresh.
+    // Keep a bounded history, separate from the verified installed version.
+    const previous = recent.find((r) => r.version !== wanted.version && r.version !== old?.version)
+    result.record = { installed: old, recent: previous ? [wanted, previous] : [wanted] }
+  }
+  return result
+}
+
+export async function applyLocal(api, bot, pkg, expected) {
+  const first = await inspectLocal(bot, pkg)
+  if (first.state !== expected || !['install', 'adopt', 'repair', 'update'].includes(first.state))
+    throw Error('状態が変わりました。再確認してください。')
+  const base = join(bot.dir, 'skills'),
+    file = lockPath(bot, pkg),
+    metadata = dirname(file)
+  await mkdir(metadata, { recursive: true, mode: 0o700 })
+  await directory(metadata)
+  const pending = join(metadata, 'pending')
+  await mkdir(pending, { mode: 0o700 })
+  const next = join(pending, 'next'),
+    backup = join(pending, 'before')
+  const moved = [],
+    placed = []
+  let preserve = false
+  try {
+    await mkdir(backup)
+    const targets = skillNames(pkg.files)
+    for (const f of pkg.files) {
+      if (first.state === 'adopt') break
+      const out = join(next, f.path)
+      await mkdir(dirname(out), { recursive: true })
+      await writeFile(out, await download(api, pkg, f), { flag: 'wx' })
+      await chmod(out, f.mode === '100755' ? 0o755 : 0o644)
+    }
+    const receipt = join(pending, 'receipt.json')
+    await writeFile(receipt, JSON.stringify(lockFor(pkg)) + '\n', { flag: 'wx' })
+    const now = await inspectLocal(bot, pkg, true)
+    if (JSON.stringify(first) !== JSON.stringify(now)) throw Error('準備中にファイルが変更されました。')
+    await mkdir(base, { recursive: true })
+    await directory(base)
+    if (first.state !== 'adopt') {
+      for (const name of now.present) {
+        await rename(join(base, name), join(backup, name))
+        moved.push(name)
+      }
+      for (const name of targets) {
+        if (await stat(join(base, name))) throw Error('別のファイルが追加されました。')
+        await rename(join(next, name), join(base, name))
+        placed.push(name)
+      }
+    }
+    await rename(receipt, file)
+  } catch (error) {
+    try {
+      for (const n of placed.reverse()) await rename(join(base, n), join(next, n))
+      for (const n of moved.reverse()) await rename(join(backup, n), join(base, n))
+    } catch {
+      preserve = true
+      throw Error('復旧が必要です。.orca-agent-package-manager/pending/before に元のファイルを残しました。')
+    }
+    throw error
+  } finally {
+    if (!preserve) await rm(pending, { recursive: true, force: true })
+  }
+}

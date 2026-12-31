@@ -1,0 +1,566 @@
+import { fulfil } from '../src/fulfil.mjs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+  rename,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { savedSettings, repository, src } from './fixture.mjs'
+import { manager } from '../src/manager.mjs'
+import { start } from '../src/worker.mjs'
+import { keyFor, repoName, sourceInfo } from '../src/github.mjs'
+import { fromScan } from '../src/observations.mjs'
+
+async function create(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'package-bots-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  async function add(id) {
+    const path = join(root, id)
+    await mkdir(path)
+    await writeFile(join(path, 'bot.json'), JSON.stringify({ id, name: id }))
+  }
+  await add('bot-a')
+  await add('bot-b')
+  const db = savedSettings(),
+    storage = { get: async (k) => db.get(k), set: async (k, v) => db.set(k, v) }
+  const remote = repository()
+  const app = manager(storage, { root, api: remote.api })
+  const view = async (bot = 'bot-a') => {
+    const s = await app.snapshot(true)
+    return { ...s.rows.find((x) => x.bot === bot), revision: s.revision }
+  }
+  const file = join(root, 'bot-a/skills/example/SKILL.md')
+  const apply = async (api = remote.api) => {
+    const r = await view()
+    return fulfil(
+      { action: r.state, source: r.source, head: r.to, version: r.version, bot: r.bot, from: r.from },
+      { api, root, cwd: join(root, r.bot) },
+    )
+  }
+  return { app, root, remote, storage, view, file, apply, add }
+}
+
+test('新規bot、除外、再開。設定は再起動後も残り、他のbotには波及しない', async (t) => {
+  const a = await create(t),
+    entry = await a.view()
+  assert.equal(entry.state, 'install')
+  await a.app.act({ ...entry, action: 'toggle', value: false })
+  assert.equal((await a.view()).state, 'off')
+  assert.equal((await a.view('bot-b')).state, 'install')
+  await a.add('bot-c')
+  const app = manager(a.storage, { root: a.root, api: a.remote.api })
+  assert.deepEqual(
+    (await app.snapshot()).rows.map((r) => r.state),
+    ['off', 'install', 'install'],
+  )
+  await assert.rejects(app.act({ ...entry, action: 'requestBot' }), /設定が変わりました/)
+  await app.act({ ...(await a.view()), action: 'toggle', value: true })
+  assert.equal((await a.view()).state, 'install')
+})
+
+test('別端末での直接配置と更新を確認し、除外・最新版・スキップ・再開・未確認を区別する', async (t) => {
+  const a = await create(t)
+  const paired = { id: 'paired:mac:bot-a', name: 'Mac', paired: true }
+  const reports = []
+  const host = manager(a.storage, {
+    root: a.root,
+    api: a.remote.api,
+    report: (line) => reports.push({ line, level: 'info', ts: Date.now() }),
+    remote: {
+      roster: async () => ({ localIds: ['bot-a', 'bot-b'], paired: [{ ...paired, id: 'paired:other:b' }] }),
+    },
+  })
+  const slots = savedSettings()
+  const storage = { get: async (key) => slots.get(key), set: async (k, v) => slots.set(k, v) }
+  let online = true
+  const remote = {
+    roster: async () => ({ localIds: [], paired: [paired] }),
+    observations: async (h) => {
+      assert.equal(h, 'mac')
+      if (!online) throw Error('offline')
+      return fromScan(reports)
+    },
+  }
+  const sent = []
+  const client = manager(storage, {
+    root: a.root,
+    api: a.remote.api,
+    remote,
+    sender: {
+      bot:
+        async (bot, [pkg], state) =>
+        async () => {
+          sent.push({ proof: pkg.proof, state })
+          return '送信済み'
+        },
+    },
+  })
+  const view = async () => {
+    const data = await client.snapshot(true, async () => ({ kind: 'bot', id: paired.id }))
+    return { ...data.rows[0], revision: data.revision }
+  }
+  const report = () => host.snapshot(true, async () => ({ kind: 'none' }))
+  assert.equal((await view()).state, 'remote')
+  await report()
+  const install = await view()
+  assert.equal(install.state, 'install')
+  await client.act({ ...install, action: 'toggle', value: false })
+  a.remote.change(2)
+  await report()
+  const off = await view()
+  assert.equal(off.state, 'off')
+  assert.equal(off.observed, 'install')
+  await client.act({ ...off, action: 'toggle', value: true })
+  const stale = await view()
+  await copySkills(a)
+  await host.refreshLocal()
+  assert.equal((await view()).state, 'current')
+  await assert.rejects(client.act({ ...stale, action: 'requestBot' }), /状態/)
+  a.remote.change(3)
+  assert.equal((await view()).state, 'remote')
+  await report()
+  const update = await view()
+  assert.equal(update.state, 'update')
+  await client.act({ ...update, action: 'skip' })
+  assert.equal((await view()).state, 'skipped')
+  online = false
+  assert.equal((await view()).state, 'skipped')
+  await client.act({ ...(await view()), action: 'resume' })
+  assert.equal((await view()).state, 'remote')
+  assert.deepEqual(sent, [])
+  online = true
+  const next = await view()
+  await client.act({ ...next, action: 'requestBot' })
+  assert.deepEqual(sent, [{ state: 'update', proof: next.proof }])
+  online = false
+  assert.ok((await view()).request)
+  online = true
+  await copySkills(a)
+  await host.refreshLocal()
+  await assert.rejects(readFile(join(a.root, 'bot-a/.orca-agent-package-manager')), { code: 'ENOENT' })
+  assert.equal((await view()).request, undefined)
+  assert.equal((await view()).state, 'current')
+  assert.deepEqual(a.remote.writes, [])
+})
+test('removing the last source clears the paired result and stops polling until another source is added', async (t) => {
+  const a = await create(t)
+  const reports = []
+  let rosterReads = 0
+  const app = manager(a.storage, {
+    root: a.root,
+    api: a.remote.api,
+    report: (line) => reports.push({ line, ts: Date.now(), level: 'info' }),
+    remote: {
+      roster: async () => {
+        rosterReads++
+        return { localIds: ['bot-a'], paired: [{ id: 'paired:other:b', name: 'other', paired: true }] }
+      },
+    },
+  })
+  const pkg = await sourceInfo(a.remote.api, src)
+  const first = await app.snapshot(true)
+  assert.equal(fromScan(reports)('bot-a', pkg)?.state, 'install')
+  await app.act({ action: 'remove', source: src, revision: first.revision })
+  const empty = await app.snapshot()
+  assert.equal(fromScan(reports)('bot-a', pkg), undefined)
+  const count = reports.length
+  await app.refreshLocal()
+  await app.snapshot(true)
+  assert.equal(reports.length, count)
+  assert.equal(rosterReads, 1)
+  await app.act({ action: 'add', source: src, revision: empty.revision })
+  await app.snapshot()
+  assert.equal(rosterReads, 2)
+  assert.equal(fromScan(reports)('bot-a', pkg)?.state, 'install')
+})
+
+test('5分ごとの表示更新の合間に配布元のキャッシュが切れても、毎分の照合が空にならない', async (t) => {
+  const a = await create(t)
+  const reports = []
+  const minute = 60000
+  let now = 1000000
+  let reads = 0
+  let offline = false
+  const app = manager(a.storage, {
+    root: a.root,
+    clock: () => now,
+    api: async (path) => {
+      if (path.endsWith('/commits/HEAD')) reads++
+      if (offline) throw Error('offline')
+      return a.remote.api(path)
+    },
+    report: (line) => reports.push({ line, ts: now, level: 'info' }),
+    remote: {
+      roster: async () => ({
+        localIds: ['bot-a'],
+        paired: [{ id: 'paired:other:b', name: 'other', paired: true }],
+      }),
+    },
+  })
+  const view = () => app.snapshot(false, async () => ({ kind: 'none' }))
+  const pkg = await sourceInfo(a.remote.api, src)
+  await view()
+  // The source was read just after the regular five-minute timer started.
+  now -= 500
+  for (let i = 1; i <= 20; i++) {
+    now += minute
+    if (i % 5 === 0) await view()
+    await app.refreshLocal()
+    const lookup = fromScan(reports, now)
+    assert.equal(lookup('bot-a', pkg)?.state, 'install', 'minute ' + i)
+    assert.equal(lookup('bot-b', pkg), undefined)
+  }
+  assert.equal(reads, 2)
+  await a.apply()
+  now += 12 * minute
+  a.remote.change(2)
+  await app.refreshLocal()
+  const next = await sourceInfo(a.remote.api, src)
+  assert.equal(fromScan(reports, now)('bot-a', pkg), undefined)
+  assert.equal(fromScan(reports, now)('bot-a', next)?.state, 'update')
+  now += 16 * minute
+  offline = true
+  await app.refreshLocal()
+  assert.equal(fromScan(reports, now)('bot-a', next), undefined)
+  offline = false
+  now += minute + 1
+  await app.refreshLocal()
+  assert.equal(fromScan(reports, now)('bot-a', next)?.state, 'update')
+  assert.deepEqual(a.remote.writes, [])
+})
+
+test('初回導入、版を見送る、READMEだけでは再通知しない、新版を反映、欠損を修復', async (t) => {
+  const a = await create(t)
+  await a.apply()
+  assert.equal((await a.view()).state, 'current')
+  a.remote.change(2)
+  const up = await a.view()
+  assert.equal(up.state, 'update')
+  await a.app.act({ ...up, action: 'skip' })
+  a.remote.change(2)
+  assert.equal((await a.view()).state, 'skipped')
+  a.remote.change(3, { 'skills/example/SKILL.md': 'version 3', 'skills/other/SKILL.md': 'other' })
+  assert.equal((await a.view()).state, 'update')
+  await a.apply()
+  assert.equal(await readFile(a.file, 'utf8'), 'version 3')
+  await assert.rejects(readFile(join(a.root, 'bot-a/skills/example/ref/data.txt')), { code: 'ENOENT' })
+  await rm(join(a.root, 'bot-a/skills/other'), { recursive: true })
+  assert.equal((await a.view()).state, 'repair')
+  await a.apply()
+  assert.equal((await a.view()).state, 'current')
+  assert.equal(a.remote.writes.length, 0)
+})
+
+test('導入前後の独自変更、古い通知、botの差し替えは上書きしない', async (t) => {
+  const a = await create(t),
+    entry = await a.view()
+  a.remote.change(4)
+  await assert.rejects(a.app.act({ ...entry, action: 'requestBot' }), /新しい版/)
+  await a.apply()
+  await writeFile(a.file, 'manual')
+  a.remote.change(5)
+  assert.equal((await a.view()).state, 'conflict')
+  await assert.rejects(a.apply(), /独自の変更/)
+  assert.equal(await readFile(a.file, 'utf8'), 'manual')
+  await rename(join(a.root, 'bot-a'), join(a.root, 'bot-a-backup'))
+  await a.add('bot-a')
+  assert.equal((await a.app.snapshot()).warnings.length, 2)
+})
+
+test('取得エラーが未導入扱いにならず、途中のダウンロード失敗で旧版が残る', async (t) => {
+  const a = await create(t)
+  await a.apply()
+  a.remote.change(2)
+  const entry = await a.view()
+  const api = async (p) => {
+    if (p.includes('git/blobs/')) throw Error('download failed')
+    return a.remote.api(p)
+  }
+  await assert.rejects(a.apply(api), /download failed/)
+  assert.equal(await readFile(a.file, 'utf8'), 'version 1')
+  assert.equal((await a.view()).state, 'update')
+  const off = manager(a.storage, {
+    root: a.root,
+    api: () => {
+      throw Error('offline')
+    },
+  })
+  assert.equal((await off.snapshot()).rows[0].state, 'unknown')
+})
+
+test('外部リンクを同版と認識し、更新時もリンク先を変更しない', async (t) => {
+  const a = await create(t)
+  await a.apply()
+  await mkdir(join(a.root, 'bot-b/skills'))
+  await symlink(join(a.root, 'bot-a/skills/example'), join(a.root, 'bot-b/skills/example'))
+  assert.equal((await a.view('bot-b')).state, 'linked')
+  a.remote.change(2)
+  assert.equal((await a.view('bot-b')).state, 'conflict')
+  assert.equal(await readFile(a.file, 'utf8'), 'version 1')
+})
+
+test('不正なパス、リンク、巨大ファイルを受け取らない', async () => {
+  const r = repository()
+  assert.equal(repoName('https://github.com/A/Test.git'), 'a/test')
+  for (const name of ['../bad', 'a/..', 'o/r; rm', 'a/b/c', '-o/r']) assert.throws(() => repoName(name))
+  r.change(1, { 'skills/abc/SKILL.md': 'a', 'skills/abc/../bad': 'b' })
+  await assert.rejects(sourceInfo(r.api, src))
+  r.change(1)
+  r.source[0].mode = '120000'
+  await assert.rejects(sourceInfo(r.api, src))
+  r.change(1)
+  r.source[0].size = 10000000
+  await assert.rejects(sourceInfo(r.api, src))
+})
+
+test('パネルとワーカーの連携、件数、別画面からの書き込み拒否', async (t) => {
+  const a = await create(t),
+    handlers = {},
+    calls = []
+  const host = {
+    storage: a.storage,
+    panels: {
+      handle: (k, fn) => {
+        handlers[k] = fn
+      },
+      post: () => {},
+    },
+    commands: { register: () => {} },
+    host: {
+      call: async (name, data) => {
+        if (name === 'statusBar.update') calls.push(data)
+        if (name === 'workspace.readContext') return { workspaceId: 'folder:a' }
+        if (name === 'workspace.list')
+          return { workspaces: [{ id: 'folder:a', hostId: 'local', path: join(a.root, 'bot-a') }] }
+      },
+    },
+    events: { on: () => {} },
+    log: () => {},
+  }
+  const sent = []
+  const worker = start(host, {
+    api: a.remote.api,
+    root: a.root,
+    sender: {
+      bot: async (bot) => async () => {
+        sent.push(bot.id)
+        return '依頼済み'
+      },
+    },
+  })
+  t.after(worker.stop)
+  await worker.ready
+  assert.equal(calls.at(-1).text, '🟠 Packages · Not installed')
+  const ctx = { signal: new AbortController().signal, panel: { surface: 'panel', contributionId: 'panel' } }
+  const s = await handlers['packages.read']({}, ctx)
+  assert.deepEqual(
+    s.rows.map((r) => r.bot),
+    ['bot-a'],
+  )
+  const req = { ...s.rows[0], action: 'requestBot', revision: s.revision, epoch: s.epoch }
+  assert.throws(() => handlers['packages.act'](req, { ...ctx, panel: { surface: 'editor' } }))
+  const res = await handlers['packages.act'](req, ctx)
+  assert.equal(res.data.rows[0].state, 'install')
+  assert.equal(res.data.rows[0].request.label, '依頼済み')
+  assert.deepEqual(sent, ['bot-a'])
+  await assert.rejects(readFile(a.file), { code: 'ENOENT' })
+  await handlers['packages.act']({ ...req, revision: res.data.revision }, ctx)
+  assert.deepEqual(sent, ['bot-a'])
+  assert.equal(calls.at(-1).visible, false)
+})
+
+test('ローカルの未登録フォルダは除く。別端末への依頼後に応答や照合結果が途切れても再起動後に再送しない', async (t) => {
+  const a = await create(t)
+  const paired = { id: 'paired:mac:laptop', name: '別端末', paired: true }
+  let count = 0
+  let verified = false
+  const app = () =>
+    manager(a.storage, {
+      root: a.root,
+      api: a.remote.api,
+      remote: {
+        roster: async () => ({ localIds: ['bot-a'], paired: [paired] }),
+        observations: async () => (verified ? () => ({ state: 'install', proof: 'new' }) : undefined),
+      },
+      sender: {
+        bot: async (bot, pkg, state) => {
+          assert.equal(bot.id, paired.id)
+          assert.equal(state, 'install')
+          return async () => {
+            count++
+            throw Error('timeout')
+          }
+        },
+      },
+    })
+  const view = async () => {
+    const data = await app().snapshot(false, async () => ({ kind: 'bot', id: paired.id }))
+    assert.deepEqual(data, JSON.parse(JSON.stringify(data)))
+    assert.deepEqual(data.bots.map((b) => b.id).sort(), ['bot-a', paired.id])
+    return { ...data.rows.find((r) => r.bot === paired.id), revision: data.revision }
+  }
+  const before = await view()
+  assert.equal(before.state, 'remote')
+  await assert.rejects(app().act({ ...before, action: 'requestBot' }), /再確認/)
+  assert.equal(count, 0)
+  verified = true
+  await assert.rejects(app().act({ ...(await view()), action: 'requestBot' }), /届いた可能性/)
+  verified = false
+  const unknown = await view()
+  assert.equal(unknown.request.uncertain, true)
+  await assert.rejects(app().act({ ...unknown, action: 'requestBot' }), /再確認/)
+  verified = true
+  await assert.rejects(app().act({ ...(await view()), action: 'requestBot' }), /依頼済み/)
+  verified = false
+  await assert.rejects(app().act({ ...unknown, action: 'requestBot', retryAt: unknown.request.at }), /再確認/)
+  assert.equal((await view()).request.uncertain, true)
+  assert.equal(count, 1)
+  await assert.rejects(app().act({ ...(await view()), action: 'skip' }), /スキップできる更新がありません/)
+  a.remote.change(2)
+  assert.equal((await view()).state, 'remote')
+  assert.equal(count, 1)
+  assert.equal(a.remote.writes.length, 0)
+})
+
+async function copySkills(a, bot = 'bot-a') {
+  for (const file of a.remote.source) {
+    const target = join(a.root, bot, file.path)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, file.bytes)
+    await chmod(target, file.mode === '100755' ? 0o755 : 0o644)
+  }
+}
+
+test('botが直接入れたスキルを再起動後も識別し、以降の更新も実ファイルで確認する', async (t) => {
+  const a = await create(t)
+  await copySkills(a)
+  const initial = await a.view()
+  assert.equal(initial.state, 'current')
+  assert.equal((await a.view('bot-b')).state, 'install')
+  assert.deepEqual(await readdir(join(a.root, 'bot-a')), ['bot.json', 'skills'])
+  const afterRestart = manager(a.storage, { root: a.root, api: a.remote.api })
+  a.remote.change(2)
+  const next = (await afterRestart.snapshot(true)).rows[0]
+  assert.equal(next.state, 'update')
+  assert.equal(next.from, initial.to)
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  a.remote.change(3)
+  assert.equal((await a.view()).from, next.to)
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  assert.deepEqual(await readdir(join(a.root, 'bot-a')), ['bot.json', 'skills'])
+  assert.deepEqual(a.remote.writes, [])
+})
+
+test('専用ツールで導入したbotの更新を認識し、旧記録はそのまま残す', async (t) => {
+  const a = await create(t)
+  await a.apply()
+  const path = join(a.root, 'bot-a/.orca-agent-package-manager', keyFor(src) + '.json')
+  const original = await readFile(path)
+  a.remote.change(2)
+  const second = await a.view()
+  assert.equal(second.state, 'update')
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  a.remote.change(3)
+  assert.equal((await a.view()).from, second.to)
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  assert.deepEqual(await readFile(path), original)
+  await mkdir(join(dirname(path), 'pending'))
+  const pending = await a.view()
+  assert.equal(pending.state, 'conflict')
+  assert.match(pending.error, /中断/)
+})
+
+test('直接コピー後も部分的な差分、余分なファイル、モード、リンクを最新と誤認しない', async (t) => {
+  const a = await create(t)
+  a.remote.change(2, { 'skills/example/SKILL.md': 'a', 'skills/other/SKILL.md': 'b' })
+  await mkdir(dirname(a.file), { recursive: true })
+  await writeFile(a.file, 'a')
+  const half = await a.view()
+  assert.equal(half.state, 'install')
+  assert.equal(half.partial, true)
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  const extra = join(dirname(a.file), 'my-note')
+  await writeFile(extra, 'do not remove')
+  assert.equal((await a.view()).state, 'conflict')
+  assert.equal(await readFile(extra, 'utf8'), 'do not remove')
+  await rm(extra)
+  await chmod(a.file, 0o755)
+  assert.equal((await a.view()).state, 'conflict')
+  await chmod(a.file, 0o644)
+  await symlink(a.file, extra)
+  assert.equal((await a.view()).state, 'conflict')
+  await rm(extra)
+  a.remote.change(3, { 'skills/example/SKILL.md': 'a3', 'skills/other/SKILL.md': 'b3' })
+  await writeFile(a.file, 'a3')
+  assert.equal((await a.view()).state, 'conflict')
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  await rm(join(a.root, 'bot-a/skills/other'), { recursive: true })
+  assert.equal((await a.view()).state, 'repair')
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+})
+
+test('配布対象が変わったときは旧フォルダの混在や同名の別パッケージを見落とさない', async (t) => {
+  const a = await create(t)
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+  const other = 'sample/duplicate'
+  a.remote.addSource(other, { 'skills/example/SKILL.md': 'version 1', 'skills/example/ref/data.txt': 'data' })
+  await a.app.act({ revision: 0, action: 'add', source: other })
+  const row = (await a.app.snapshot(true)).rows.find((r) => r.source === other && r.bot === 'bot-a')
+  assert.equal(row.state, 'conflict')
+  assert.match(row.error, /同じ名前/)
+  a.remote.change(2, { 'skills/new/SKILL.md': 'new' })
+  assert.equal((await a.view()).state, 'update')
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'conflict')
+  assert.equal(await readFile(a.file, 'utf8'), 'version 1')
+  await rm(dirname(a.file), { recursive: true })
+  assert.equal((await a.view()).state, 'current')
+})
+
+test('botの順番待ち中に新版を確認しても、あとから届いた指定版を旧版として判定する', async (t) => {
+  const a = await create(t)
+  const original = await a.view()
+  const queued = a.remote.source
+  a.remote.change(2)
+  assert.equal((await a.view()).state, 'install')
+  assert.equal((await a.view()).state, 'install')
+  await copySkills({ ...a, remote: { source: queued } })
+  const detected = await a.view()
+  assert.equal(detected.state, 'update')
+  assert.equal(detected.from, original.to)
+  await copySkills(a)
+  assert.equal((await a.view()).state, 'current')
+})
+
+test('照合記録が壊れているときはファイルの変更や依頼を行わない', async (t) => {
+  const a = await create(t)
+  await a.storage.set('packages.skills.v1.bot-a', {
+    [src]: {
+      installed: { head: 'a'.repeat(40), version: 'b'.repeat(64), skills: [['../bot-b', '0'.repeat(64)]] },
+    },
+  })
+  const view = await a.view()
+  assert.equal(view.state, 'conflict')
+  assert.match(view.error, /照合記録/)
+  await assert.rejects(a.app.act({ ...view, action: 'requestBot' }), /照合記録/)
+  assert.deepEqual(await readdir(join(a.root, 'bot-a')), ['bot.json'])
+  assert.deepEqual(a.remote.writes, [])
+})
