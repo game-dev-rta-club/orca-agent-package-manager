@@ -149,11 +149,10 @@ async function scan(bot, pkg, transaction, records) {
       actual.set(name, fingerprint(await filesAt(base, name)))
     }
   }
-  const present = [...actual.keys()]
   if (!records && linked.length) {
     if (linked.length !== names.length)
       throw Error('一部が外部リンクです。リンク先と導入状況をご確認ください。')
-    return { state: 'linked', from: pkg.head, names, present }
+    return { state: 'linked', from: pkg.head, names, present: [...actual.keys()] }
   }
 
   const exact = (ref) =>
@@ -162,7 +161,7 @@ async function scan(bot, pkg, transaction, records) {
   // was requested just before HEAD moved, only accept a complete file match.
   if (records && exact(wanted)) {
     const state = linked.length === names.length ? 'linked' : 'current'
-    return { state, from: wanted.head, names, present, record: { installed: wanted } }
+    return { state, from: wanted.head, record: { installed: wanted } }
   }
   const matched = recent.find(exact)
   if (matched) old = matched
@@ -175,23 +174,25 @@ async function scan(bot, pkg, transaction, records) {
     if (linked.includes(name) || (linked.length && hash === current.get(name))) continue
     if (hash !== expected.get(name)) throw Error(name + ' に独自の変更があります。上書きしません。')
   }
-  const incomplete = present.length < names.length
-  let state
-  if (changedLink || (old && old.version !== pkg.version)) state = 'update'
-  else if (old) state = incomplete ? 'repair' : 'current'
-  else state = incomplete ? 'install' : 'adopt'
-  const result = { state, from: old?.head ?? null, names, present }
-  if (linked.length) {
-    result.links = linked.map((name) => [name, actual.get(name)])
-    result.changedLink = changedLink
+  const from = old?.head ?? null
+  if (!records) {
+    // Only the legacy direct writer needs the original, file-level operations.
+    const incomplete = actual.size < names.length
+    let state
+    if (old && old.version !== pkg.version) state = 'update'
+    else if (old) state = incomplete ? 'repair' : 'current'
+    else state = incomplete ? 'install' : 'adopt'
+    return { state, from, names, present: [...actual.keys()] }
   }
-  if (records) {
-    // A queued bot can still be copying the previous offer after a refresh.
-    // Keep a bounded history, separate from the verified installed version.
-    const previous = recent.find((r) => r.version !== wanted.version && r.version !== old?.version)
-    result.record = { installed: old, recent: previous ? [wanted, previous] : [wanted] }
+  // Exact matches returned above. A repository with any installed content
+  // gets one update offer, including when the release added new skills.
+  const previous = recent.find((r) => r.version !== wanted.version && r.version !== old?.version)
+  return {
+    state: actual.size ? 'update' : 'install',
+    from,
+    ...(linked.length && { links: linked.map((name) => [name, actual.get(name)]), changedLink }),
+    record: { installed: old, recent: previous ? [wanted, previous] : [wanted] },
   }
-  return result
 }
 
 export async function applyLocal(api, bot, pkg, expected) {

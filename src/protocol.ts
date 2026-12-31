@@ -1,14 +1,5 @@
 export type State =
-  | 'remote'
-  | 'linked'
-  | 'install'
-  | 'update'
-  | 'current'
-  | 'off'
-  | 'repair'
-  | 'conflict'
-  | 'skipped'
-  | 'unknown'
+  'remote' | 'linked' | 'install' | 'update' | 'current' | 'off' | 'conflict' | 'skipped' | 'unknown'
 export type Receipt = {
   label: string
   at: number
@@ -22,8 +13,7 @@ export type RowInfo = {
   bot: string
   reconfirm?: boolean
   links?: 'keep' | 'copy'
-  partial?: boolean
-  observed?: State | 'partial'
+  observed?: State
   checkedAt?: number
   proof?: string
   source: string
@@ -48,7 +38,6 @@ export type Project = {
   from?: string
   projects: OrcaProject[]
   state: 'setup' | 'update' | 'ready' | 'pending' | 'error'
-  partial?: boolean
   skipped?: boolean
   url?: string
   private?: boolean
@@ -94,7 +83,6 @@ export type Selection = {
   projectState?: 'setup' | 'update'
   from?: string | null
   proof?: string
-  partial?: boolean
   private?: boolean
 }
 export type Change = Selection & {

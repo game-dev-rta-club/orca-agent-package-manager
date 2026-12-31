@@ -219,20 +219,17 @@ const statusKeys = {
   remote: 'statusRemote',
   linked: 'statusLinked',
   install: 'statusInstall',
-  partial: 'statusPartial',
   update: 'statusUpdate',
   current: 'statusCurrent',
   off: 'statusOff',
-  repair: 'statusRepair',
   conflict: 'statusConflict',
   skipped: 'statusSkipped',
   unknown: 'statusUnknown',
 } as const
-const status = (state: State | 'partial') => t(statusKeys[state])
-const commands: Partial<Record<State, 'sentInstall' | 'sentUpdate' | 'sentRepair'>> = {
+const status = (state: State) => t(statusKeys[state])
+const commands: Partial<Record<State, 'sentInstall' | 'sentUpdate'>> = {
   install: 'sentInstall',
   update: 'sentUpdate',
-  repair: 'sentRepair',
 }
 type Notice = { card: OrcaNode } | { choice: Choice }
 
@@ -242,7 +239,6 @@ function botStatus(r: RowInfo): [string, Tone] {
     const key = commands[state && state !== 'setup' ? state : r.state]
     return receiptStatus(r.request, key ? t(key) : undefined)
   }
-  if (r.partial) return [status('partial'), 'warning']
   if (r.state === 'remote') return [status('remote'), 'neutral']
   if (r.state === 'conflict') return [t('statusCheck'), 'warning']
   if (r.state === 'current' || r.state === 'linked') return [status(r.state), 'success']
@@ -383,31 +379,6 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
       ),
     }
   const tip = answered ? t('botBatch') : t('botBatchInclude')
-  if (!install && !update)
-    return {
-      card: packageCard(
-        source,
-        ...botStatus(r),
-        <Stack gap="sm">
-          <Text size="sm">{t('missingSkills')}</Text>
-          <Row justify="end">
-            <Button
-              icon="bot"
-              size="sm"
-              variant="solid"
-              tone="accent"
-              disabled={ui.busy}
-              tooltip={tip}
-              onPress={() => ui.change({ ...destination, ...data })}
-            >
-              {t('askRepair')}
-            </Button>
-          </Row>
-          {detail}
-        </Stack>,
-        menu,
-      ),
-    }
   return {
     choice: {
       destination,
@@ -415,7 +386,7 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
       menu,
       detail,
       tip,
-      label: r.partial ? status('partial') : status(state),
+      label: status(state),
       warning,
       command: t('askBot'),
     },
@@ -426,7 +397,7 @@ function projectStatus(p: Project): [string, Tone] {
   if (p.request) return receiptStatus(p.request, t(p.state === 'setup' ? 'sentInstallPR' : 'sentUpdatePR'))
   if (p.state === 'pending') return [t('statusPending'), 'neutral']
   if (p.state === 'ready') return [t('statusReady'), 'success']
-  if (p.state === 'setup') return [p.partial ? t('statusPartial') : t('statusInstall'), 'warning']
+  if (p.state === 'setup') return [t('statusInstall'), 'warning']
   if (p.state === 'update') return [t('statusUpdate'), 'accent']
   return [t('statusConflict'), 'warning']
 }
@@ -444,7 +415,6 @@ function projectRow(s: Snapshot, p: Project, ui: Actions): Notice {
     to: src?.head,
     projectState: setup ? 'setup' : 'update',
     ...(p.from ? { from: p.from } : {}),
-    ...(p.partial ? { partial: true } : {}),
     private: !!p.private,
   }
   const action: Change['action'] = setup ? 'requestSetup' : 'requestUpdate'

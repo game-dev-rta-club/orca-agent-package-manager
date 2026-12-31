@@ -448,6 +448,19 @@ test('スキルが1件、5件、6件でも設定したリポジトリだけを�
   assert.equal(new Set(prompts).size, 1)
 })
 
+test('旧版の端末から届いた導入済みの差分もすべて更新にする', () => {
+  for (const state of ['partial', 'repair']) {
+    for (const links of [undefined, [['example', 'hash']]]) {
+      const proof = observation(id, pkg, { state, links })
+      const row = fromScan([{ level: 'info', ts: Date.now(), line: scanLine([proof]) }])(id, pkg)
+      assert.equal(row.state, 'update')
+      assert.equal(row.proof, proof)
+      assert.equal(row.links, links ? 'keep' : undefined)
+      assert.ok(!('partial' in row))
+    }
+  }
+})
+
 test('修復も文章で依頼し、古い端末の管理外表示は最新と扱い再依頼しない', async () => {
   const { sender, calls } = rig()
   const item = { ...entry, from: pkg.head }

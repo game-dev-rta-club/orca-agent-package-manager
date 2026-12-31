@@ -51,13 +51,13 @@ function inspectCopies(entries, wanted, installed, recent) {
   const previous = [installed, ...recent].find(matches)
   if (previous) return { state: 'update', installed: previous }
 
-  // A missing copy is not a completed installation. Never infer a release
-  // from a receipt, or offer to overwrite a local change to a known release.
-  const partial = refs.find((ref) => {
+  // A repository with files in either destination needs an update. Verify
+  // the existing content before offering to change it.
+  const compatible = refs.find((ref) => {
     const expected = new Map(ref.skills)
     return copies.every((copy) => [...copy].every(([name, hash]) => expected.get(name) === hash))
   })
-  if (partial) return { state: 'setup', partial: true, installed: partial === wanted ? null : partial }
+  if (compatible) return { state: 'update', installed: compatible === wanted ? null : compatible }
   // An older installation seen for the first time on another device has
   // no local record. Only offer a reviewable update when both copies agree.
   const [a, b] = copies

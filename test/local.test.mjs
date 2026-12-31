@@ -464,8 +464,20 @@ test('初回導入、版を見送る、READMEだけでは再通知しない、�
   assert.equal(await readFile(a.file, 'utf8'), 'version 3')
   await assert.rejects(readFile(join(a.root, 'bot-a/skills/example/ref/data.txt')), { code: 'ENOENT' })
   await rm(join(a.root, 'bot-a/skills/other'), { recursive: true })
-  assert.equal((await a.view()).state, 'repair')
-  await a.apply()
+  const missing = await a.view()
+  assert.equal(missing.state, 'update')
+  // A repair already queued by a legacy version still uses its original operation.
+  await fulfil(
+    {
+      action: 'repair',
+      source: src,
+      bot: missing.bot,
+      version: missing.version,
+      head: missing.to,
+      from: missing.to,
+    },
+    { api: a.remote.api, root: a.root, cwd: join(a.root, missing.bot) },
+  )
   assert.equal((await a.view()).state, 'current')
   assert.equal(a.remote.writes.length, 0)
 })
@@ -586,12 +598,14 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
       rows.push({ ...r, revision: snap.revision })
     }
     if (links) assert.equal(rows[0].proof, rows[1].proof)
-    assert.equal(rows[0].partial, rows[1].partial)
+    for (const r of rows) assert.ok(!('partial' in r))
     return rows
   }
-  const [local, peer] = await compare('install', 'keep')
-  assert.equal(local.partial, true)
-  assert.equal(statusItem({ rows: [peer], projects: [], problems: [] }).text, '🔴 Packages · Incomplete')
+  const [local, peer] = await compare('update', 'keep')
+  assert.equal(
+    statusItem({ rows: [peer], projects: [], problems: [] }).text,
+    '🔴 Packages · Update available',
+  )
   assert.doesNotMatch(reports.at(-1).line, /bot-b|example|first|second|agentic-stack|\//)
   await host.act({ ...local, action: 'requestBot' })
   await client.act({ ...peer, action: 'requestBot' })
@@ -600,9 +614,10 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
     [bot, id],
   )
   assert.equal(sent[0].text, sent[1].text)
+  assert.match(sent[1].text, /please update all skills/)
   assert.match(sent[1].text, /Keep existing skill symlinks/)
   assert.ok(!sent[1].text.includes(peer.proof))
-  const [, waiting] = await compare('install', 'keep')
+  const [, waiting] = await compare('update', 'keep')
   assert.ok(waiting.request)
   await assert.rejects(client.act({ ...waiting, action: 'requestBot' }), /依頼済み/)
   for (const name of ['first', 'second']) {
@@ -856,8 +871,10 @@ test('直接コピー後も部分的な差分、余分なファイル、モー�
   await mkdir(dirname(a.file), { recursive: true })
   await writeFile(a.file, 'a')
   const half = await a.view()
-  assert.equal(half.state, 'install')
-  assert.equal(half.partial, true)
+  assert.equal(half.state, 'update')
+  assert.ok(!('partial' in half))
+  await a.app.act({ ...half, action: 'deferBot' })
+  assert.equal((await a.view()).state, 'skipped')
   await copySkills(a)
   assert.equal((await a.view()).state, 'current')
   const extra = join(dirname(a.file), 'my-note')
@@ -877,7 +894,7 @@ test('直接コピー後も部分的な差分、余分なファイル、モー�
   await copySkills(a)
   assert.equal((await a.view()).state, 'current')
   await rm(join(a.root, 'bot-a/skills/other'), { recursive: true })
-  assert.equal((await a.view()).state, 'repair')
+  assert.equal((await a.view()).state, 'update')
   await copySkills(a)
   assert.equal((await a.view()).state, 'current')
 })

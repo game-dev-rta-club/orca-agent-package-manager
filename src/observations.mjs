@@ -11,6 +11,7 @@ const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).
 const key = (id, pkg, state) => digest(id, pkg.name, pkg.version, state)
 
 export function observation(id, pkg, local) {
+  // Only the legacy direct writer still supplies a file list for old queued requests.
   const state = local.state === 'install' && local.present?.length ? 'partial' : local.state
   if (!states.includes(state)) return ''
   if (local.links) {
@@ -48,9 +49,8 @@ export function fromScan(lines, now = Date.now()) {
     )
       return
     return {
-      // An older peer called an exact match without a lock "adopt".
-      state: state === 'partial' ? 'install' : state === 'adopt' ? 'current' : state,
-      ...(state === 'partial' ? { partial: true } : {}),
+      // Accept older scans while either Mac is still waiting for an upgrade.
+      state: state === 'partial' || state === 'repair' ? 'update' : state === 'adopt' ? 'current' : state,
       ...(links ? { links: kind === 'copy-update' ? 'copy' : 'keep' } : {}),
       proof,
       checkedAt: entry.ts,

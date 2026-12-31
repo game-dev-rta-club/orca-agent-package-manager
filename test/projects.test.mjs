@@ -143,14 +143,17 @@ test('導入記録なしでもスキルと付属ファイルを照合。更新PR
   assert.deepEqual(r.writes, [])
 })
 
-test('片方のコピーだけなら未完了。配布元の削除も含めて両方のフォルダで検出する', async () => {
+test('片方だけ導入済みでもリポジトリ単位で更新し、両方が一致したら最新になる', async () => {
   const r = repository()
   const storage = store()
   const inspect = () => projectState(r.api, dest, src, { storage })
   manualInstall(r)
   r.target.splice(0, r.source.length)
-  assert.equal((await inspect()).partial, true)
-  assert.equal((await inspect()).state, 'setup')
+  const offer = await inspect()
+  assert.equal(offer.state, 'update')
+  assert.equal(offer.head, undefined)
+  assert.ok(!('partial' in offer))
+  assert.equal((await inspect()).state, 'update')
   manualInstall(r)
   assert.equal((await inspect()).state, 'ready')
   r.change(2, { 'skills/renamed/SKILL.md': 'new' })

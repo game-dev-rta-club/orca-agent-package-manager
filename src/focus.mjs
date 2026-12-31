@@ -55,7 +55,6 @@ const badges = {
   warning: '⚠️ Packages · Check needed',
   update: '🔴 Packages · Update available',
   install: '🔴 Packages · Not installed',
-  partial: '🔴 Packages · Incomplete',
   remote: '🟠 Packages · Not checked',
   target: '🟠 Packages · Preferences',
 }
@@ -67,14 +66,13 @@ export function statusItem(data) {
     else if (r.reconfirm) kinds.push('target')
     else if (!r.request) {
       if (r.state === 'remote') kinds.push('remote')
-      if (r.state === 'repair') kinds.push('warning')
-      if (['install', 'update'].includes(r.state)) kinds.push(r.partial ? 'partial' : r.state)
+      if (['install', 'update'].includes(r.state)) kinds.push(r.state)
     }
   }
   for (const p of data.projects) {
     if (p.skipped && !p.error && !p.request) continue
     if (p.error || p.warning || p.request?.uncertain) kinds.push('warning')
-    else if (!p.request && p.state === 'setup') kinds.push(p.partial ? 'partial' : 'install')
+    else if (!p.request && p.state === 'setup') kinds.push('install')
     else if (!p.request && p.state === 'update') kinds.push('update')
   }
   const top = Object.keys(badges).find((k) => kinds.includes(k))

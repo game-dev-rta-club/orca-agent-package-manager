@@ -37,7 +37,7 @@ Orca will show the publisher, version and requested permissions. Check that the 
 
 ![Individual repository settings for bots and projects](docs/settings.png)
 
-🔴 marks packages ready to install or update in the status bar and the notification panel.
+🔴 marks repositories ready to install or update. A repository with no installed skills offers **Install**. Once it has installed content, changes such as newly added skills appear as one **Update** for the repository.
 
 **Skip** on a new package turns off further notices for that destination. On an update, it only skips that version. Open **Installation status** to resume notices or undo a skip.
 
@@ -81,7 +81,7 @@ A bot receives the message as the owner. A busy bot queues it. For a project, th
 - **Trust.** Add sources you trust. Your bot or agent chooses how to carry out each request with its own permissions. A private source can only be requested for a private project. Check who can access the target and its chats before sharing a private package.
 - **Permissions.** This is an Orca `trusted-worker` plugin. Its Node.js worker runs with your OS account’s access. It reads local bot metadata and skill files and uses the Orca and GitHub CLIs. `storage:own` stores preferences, display names for bots with saved choices, requests and comparison records. `workspace:read` identifies the active workspace. `workspace:create` and `agent:launch` let a confirmed project request start an agent.
 - **Local access and requests.** The worker reads IDs and names from `~/.orca/bots/*/bot.json` and compares them with the Orca CLI’s bot list. It checks files against GitHub using your signed-in `gh` account. It uses the Orca CLI to identify the owner’s home chat and, only when you ask, send the package links and instructions there. Confirming a project request creates a workspace and starts the default agent on the selected computer.
-- **Linked skills.** When a bot has a link to a matching skill, the install request keeps the link and asks for missing skills. If the linked version differs, the panel explains that an update asks the bot to back up the link and use its own copy. Shared files stay in place.
+- **Linked skills.** A repository update keeps existing links to matching skills. If the linked version differs, the panel explains that an update asks the bot to back up the link and use its own copy. Shared files stay in place.
 - **Paired Macs.** For a remote bot, update the plugin on both Macs and enable the same source for bots on each. The plugins compare short-lived hashes via Orca’s plugin logs. Bot names, paths and file contents are omitted from these scan records. If the result is missing or stale, use **Check status**. A remote project needs a ready Orca Git project with a matching GitHub `origin` and a default agent on the other Mac. The other Mac only needs the plugin for remote **bot** checks.
 - **Settings.** Choices are per device and plugin key. When moving from a local build or a different publisher, record your settings, disable the previous copy and add the sources again. Run one copy per device to avoid duplicate notices and ambiguous remote status.
 

@@ -212,6 +212,33 @@ for (const asProject of [false, true]) {
       ? !!snapshot.projects.find((p) => p.source === src)?.skipped
       : snapshot.rows[0].state === 'skipped'
 
+  test(kind + 'でスキルが増えてもリポジトリ単位で見送り、次の版はまとめて更新する', async (t) => {
+    const f = await example(t, asProject)
+    if (asProject) {
+      f.repo.target.push(...raw({ '.agents/skills/first/SKILL.md': 'one' }))
+    } else {
+      const first = join(f.cwd, 'skills/first')
+      await mkdir(first, { recursive: true })
+      await writeFile(join(first, 'SKILL.md'), 'one')
+    }
+    const release = { 'skills/first/SKILL.md': 'one', 'skills/second/SKILL.md': 'two' }
+    f.repo.change(2, release)
+    const before = f.request(await f.snapshot(), [0])
+    assert.equal(asProject ? before.projectState : before.state, 'update')
+    await f.app.act({ ...before, action: defer })
+    assert.ok(skipped(await f.snapshot()))
+    assert.equal(f.messages.length, 0)
+    f.repo.change(3, { ...release, 'skills/third/SKILL.md': 'three' })
+    const next = await f.snapshot()
+    assert.equal(skipped(next), false)
+    await f.app.act(f.request(next, [0]))
+    assert.equal(f.messages[0].action, asProject ? 'updateProject' : 'update')
+    assert.deepEqual(
+      f.messages[0].packages.map((p) => p.source),
+      [src],
+    )
+  })
+
   test(kind + 'で更新だけを依頼し、新規の通知は初回の保存から停止する', async (t) => {
     const f = await withUpdate(t, asProject)
     const before = await f.snapshot()
@@ -583,7 +610,7 @@ test('受付記録の保存中に作業場所が変わったら再依頼を送�
     sent.sources.map((s) => s.includedBots),
   )
 })
-test('別端末でインストール後に修復が必要になったときは古い再依頼を表示しない', async (t) => {
+test('別端末で導入が進み更新扱いになっても同じ版は二重に依頼しない', async (t) => {
   const f = await example(t)
   const host = '30000000-0000-0000-0000-000000000003'
   const paired = 'paired:' + host + ':' + id
@@ -610,12 +637,14 @@ test('別端末でインストール後に修復が必要になったときは�
   state = 'remote'
   const prior = (await view()).rows[0].request
   assert.equal(prior.state, 'install')
-  state = 'repair'
-  const repair = await view()
-  assert.equal(repair.rows[0].state, 'repair')
-  assert.equal(repair.rows[0].request, undefined)
+  state = 'update'
+  const waiting = await view()
+  assert.equal(waiting.rows[0].state, 'update')
+  assert.equal(waiting.rows[0].request.at, prior.at)
   await assert.rejects(
-    app.act({ ...repair.rows[0], revision: repair.revision, action: 'requestBot', retryAt: prior.at }),
-    /依頼の状態/,
+    app.act({ ...waiting.rows[0], revision: waiting.revision, action: 'requestBot' }),
+    /依頼済み/,
   )
+  state = 'current'
+  assert.equal((await view()).rows[0].request, undefined)
 })

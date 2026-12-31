@@ -220,25 +220,25 @@ test('「しない」で見送り期間を示し、選び直すと元の状態�
   }
 })
 
-test('片方だけ導入済みの場合は一部未インストールと明示し、見送りを選べる', async () => {
+test('プロジェクトの差分はリポジトリ単位で更新し、見送りはこの版だけにする', async () => {
   const { view, calls, finish } = await show()
-  const item = { ...projectSelection.projects[0], partial: true }
+  const item = { ...projectSelection.projects[0], state: 'update' as const }
   await view.post('packages.changed', { ...projectSelection, projects: [item] })
-  assert.ok(view.find({ text: '一部未インストール' }))
+  assert.ok(view.find({ text: '更新あり' }))
   assert.ok(view.find({ text: '🔴' }))
-  checkChoices(view, choice(0), 'インストールする')
+  checkChoices(view, choice(0), 'この版に更新する')
   assert.ok(view.find({ text: 'インストールをagentに依頼' }))
   await view.press({ label: item.source + ' のプロジェクト通知設定' })
   assert.equal(view.find({ text: /Actions|毎日更新を確認/ }), null)
   await view.press(option(choice(0), 'defer'))
   assert.equal(view.find({ text: '🔴' }), null)
-  assert.ok(view.find({ text: '今後は通知しない' }))
-  assert.equal(view.find({ text: '次の版で通知' }), null)
+  assert.ok(view.find({ text: '次の版で通知' }))
+  assert.equal(view.find({ text: '今後は通知しない' }), null)
   assert.equal(calls.length, 0)
   await view.press(saveDeferrals)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].action, 'deferProject')
-  assert.equal(calls[0].partial, true)
+  assert.equal(calls[0].projectState, 'update')
   await finish()
 })
 
@@ -1125,7 +1125,7 @@ test('プロジェクトのインストールを断る、再開、今回の更�
   )
   await finish()
 })
-test('別端末が未確認なら断定しない。部分インストールと既存スキルも区別する', async () => {
+test('別端末で確認できた差分はリポジトリ単位で更新する', async () => {
   const { view, calls, finish } = await show()
   const state = async (changes: Partial<(typeof demo.rows)[number]>) =>
     view.post('packages.changed', { ...demo, projects: [], rows: [{ ...demo.rows[0], ...changes }] })
@@ -1134,10 +1134,10 @@ test('別端末が未確認なら断定しない。部分インストールと�
   assert.ok(view.find({ text: '状態を再確認' }))
   assert.equal(view.find({ text: /インストールされていません/ }), null)
   assert.equal(view.find({ text: '次の版で通知' }), null)
-  await state({ state: 'install', partial: true })
-  assert.ok(view.find({ text: '一部未インストール' }))
-  await state({ state: 'repair' })
-  assert.ok(view.find({ text: '修復をbotに依頼' }))
+  await state({ state: 'update', links: 'keep' })
+  assert.ok(view.find({ text: '更新あり' }))
+  assert.equal(view.find({ text: /一部未インストール|修復|ファイル不足/ }), null)
+  checkChoices(view, choice(0), 'この版に更新する')
   await state({ state: 'current' })
   assert.ok(view.find({ text: /は最新です/ }))
   assert.equal(view.find({ text: /管理開始|修復をbotに依頼|インストールをbotに依頼/ }), null)

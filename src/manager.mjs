@@ -179,8 +179,10 @@ export function manager(
     // must not invite a second request for the same package version.
     const paired = slot.startsWith('bot:paired:') && !['current', 'linked', 'conflict'].includes(state)
     if (paired && (state === 'remote' || saved.state === 'remote')) return saved
-    // A different verified action needs a new decision, not a retry labelled
-    // with the previous operation (e.g. install -> repair).
+    // A single repository request can still be in progress as files appear.
+    // Retain its receipt across upgrades from the old install/repair states.
+    if (state === 'update' && ['install', 'repair', 'setup'].includes(saved.state) && !saved.installed)
+      return { ...saved, state }
     if (saved.state !== state) return
     if (state === 'setup' && saved.installed) return // Obsolete configuration-only request.
     return saved
@@ -334,11 +336,10 @@ export function manager(
     return {
       state: local.state,
       // A shared link can change independently of the last verified version.
-      from: local.changedLink ? null : local.from,
+      from: local.changedLink || (local.state === 'update' && local.from === pkg.head) ? null : local.from,
       ...(local.links
         ? { links: local.changedLink ? 'copy' : 'keep', proof: observation(bot.id, pkg, local) }
         : {}),
-      ...(local.state === 'install' && local.present.length ? { partial: true } : {}),
     }
   }
   const project = (target, pkg, force, save = true) => {
@@ -352,9 +353,8 @@ export function manager(
           url,
           warning,
           head,
-          partial,
         } = await projectState(api, target, pkg.name, { pkg, storage, save })
-        return { state, private: privateSource, url, warning, head, partial }
+        return { state, private: privateSource, url, warning, head }
       },
       force,
       pkg.version,
@@ -446,7 +446,7 @@ export function manager(
         try {
           const actual = await inspectBot(bot, pkg, bot.id === focused ? peer : null)
           if (!activeBot) {
-            item.observed = actual.partial ? 'partial' : actual.state
+            item.observed = actual.state
             continue
           }
           Object.assign(item, actual)
@@ -501,7 +501,6 @@ export function manager(
         const src = c.sources.find((v) => v.name === s)
         const request = receipt(src, 'project:' + target, current, item.state)
         if (request) item.request = request
-        if (state.partial) item.partial = true
         if (item.state === 'update') item.from = state.head
         if (
           item.state === 'update' &&
@@ -619,8 +618,6 @@ export function manager(
       if (!s) throw Error('配布元が登録されていません。')
       if (forBot) {
         if (!enabled(s, input.bot)) throw Error('このbotは対象外です。')
-        if ((selected.length > 1 || deferOnly) && !['install', 'update'].includes(row.state))
-          throw Error('修復は個別に依頼してください。')
       } else {
         const selected = resolveProject(s.targets, input.projectId, target)
         const unanswered = ![...s.targets, ...s.excludedProjects].some((p) => p.id === input.projectId)
@@ -658,7 +655,7 @@ export function manager(
           throw Error('botの状態が変わりました。再確認してください。')
         if (skip && state !== 'update') throw Error('スキップできる更新がありません。')
         if (
-          !['install', 'update', 'repair'].includes(state) ||
+          !['install', 'update'].includes(state) ||
           (state === 'update' && s.skipped[dest.id] === pkg.version) ||
           (dest.paired && !local.proof)
         )
@@ -678,7 +675,6 @@ export function manager(
           state !== expected ||
           (item.from !== undefined && item.from !== status.head) ||
           item.installed === true ||
-          !!item.partial !== !!status.partial ||
           (item.private !== undefined && item.private !== status.private)
         )
           throw Error('プロジェクトの状態が変わりました。再確認してください。')

@@ -54,14 +54,12 @@ export const projectSelection: Snapshot = {
 }
 const check = (data: Snapshot) => ({ requests: { 'packages.read': () => data } })
 export default defineCheck({
-  linkedPartial: check({
+  pairedLinkedUpdate: check({
     ...demo,
     scope: { kind: 'bot', id: 'paired:desktop:a' },
     focused: 'paired:desktop:a',
     bots: [{ id: 'paired:desktop:a', name: 'Editor (Desktop)' }],
-    rows: [
-      { ...entry, bot: 'paired:desktop:a', state: 'install', links: 'keep', partial: true, proof: 'preview' },
-    ],
+    rows: [{ ...entry, bot: 'paired:desktop:a', state: 'update', links: 'keep', proof: 'preview' }],
     projects: [],
   }),
   linkedUpdate: check({
@@ -113,12 +111,12 @@ export default defineCheck({
       i === 1 ? { ...p, state: 'update', from: '01234567' } : p,
     ),
   }),
-  projectWithPartial: check({
+  projectUpdates: check({
     ...projectSelection,
     projects: [
       projectSelection.projects[0],
       { ...projectSelection.projects[1], state: 'update', from: '01234567' },
-      { ...projectSelection.projects[2], partial: true },
+      { ...projectSelection.projects[2], state: 'update' },
     ],
   }),
   longNames: check({
@@ -164,8 +162,6 @@ export default defineCheck({
   }),
   fromSettings: { ...check(demo), persisted: { plugin: { settingsOpen: true } } },
   notifications: check({ ...demo, rows: [demo.rows[0]], projects: [] }),
-  partial: check({ ...demo, rows: [{ ...demo.rows[0], partial: true }], projects: [] }),
-  repair: check({ ...demo, rows: [{ ...demo.rows[0], state: 'repair' }], projects: [] }),
   reconfirmCurrent: check({
     ...demo,
     rows: [{ ...demo.rows[0], state: 'current', reconfirm: true }],
@@ -197,12 +193,6 @@ export default defineCheck({
   loading: check({ ...demo, scope: { kind: 'loading' }, rows: [], projects: [] }),
   unselected: check({ ...demo, scope: { kind: 'none' }, rows: [], projects: [] }),
   setup: check({ ...demo, scope: { kind: 'project', id: game.id }, rows: [] }),
-  partialProject: check({
-    ...demo,
-    scope: { kind: 'project', id: game.id },
-    rows: [],
-    projects: [{ ...demo.projects[0], partial: true }],
-  }),
   projectUpdate: check({
     ...demo,
     scope: { kind: 'project', id: game.id },
