@@ -1,6 +1,6 @@
 # Orca Agent Package Manager
 
-English · [日本語](README.ja.md)
+English · [日本語](README.ja.md) · [MIT](LICENSE)
 
 See which skill packages are missing or out of date in the bot or project you have open in Orca. Choose what to install, update or skip, then send one request. **The plugin checks automatically. You decide when to make changes.**
 
@@ -14,6 +14,10 @@ See which skill packages are missing or out of date in the bot or project you ha
 ## Install
 
 Use Orca 1.4.314 or later on macOS, with the Orca CLI, Git, Node.js and [GitHub CLI](https://cli.github.com/). Check that `gh` is signed in to an account that can read the repositories you intend to use.
+
+In **Settings → Plugins**, search for **orca-agent-package-manager** by **game-dev-rta-club**. You can also use **Add plugin → From a Git URL…** and paste `https://github.com/game-dev-rta-club/orca-agent-package-manager`. Review the access request and enable the plugin.
+
+### Install with the CLI
 
 ```sh
 gh auth status
@@ -32,6 +36,13 @@ Orca will show the publisher, version and requested permissions. Check that the 
 ![Individual repository settings for bots and projects](docs/settings.png)
 
 **Skip** on a new package turns off further notices for that destination. On an update, it only skips that version. Open **Installation status** to resume notices or undo a skip. In **Settings → Configured chats**, remove a saved choice with **−** to be asked again. Removing a source leaves installed files in place.
+
+## Remove a package or undo an update
+
+Removing a source or disabling the plugin stops checks. Installed files and earlier requests stay in place. Before making changes, check whether a request is still running. Use the source link in the original chat or pull request to identify the files for that package.
+
+- **Bot.** Ask the same bot to compare its `skills/` folder with the linked version. Have it show you the affected files first. Back up local edits, leave shared links alone and remove only the files added for that package. To undo an update, restore the previous version from the link in the request or from your backup.
+- **Project.** Close an unmerged pull request. After a merge, open a revert pull request and review the changes in both `.agents/skills/` and `.claude/skills/`. Keep changes made by others since the merge.
 
 ## How requests work
 
@@ -59,6 +70,7 @@ A bot receives the message as the owner. A busy bot queues it. For a project, th
 - **Limits.** Up to 500 files, 2 MiB per file and 10 MiB per package. Links, submodules in a package and truncated GitHub trees are unsupported. The checks compare paths, file contents and executable bits. Changed local files may need review.
 - **Trust.** Add sources you trust. Your bot or agent chooses how to carry out each request with its own permissions. A private source can only be requested for a private project. Check who can access the target and its chats before sharing a private package.
 - **Permissions.** This is an Orca `trusted-worker` plugin. Its Node.js worker runs with your OS account’s access. It reads local bot metadata and skill files and uses the Orca and GitHub CLIs. `storage:own` stores preferences, requests and comparison records. `workspace:read` identifies the active workspace. `workspace:create` and `agent:launch` let a confirmed project request start an agent.
+- **Local access and requests.** The worker reads IDs and names from `~/.orca/bots/*/bot.json` and compares them with the Orca CLI’s bot list. It checks files against GitHub using your signed-in `gh` account. It uses the Orca CLI to identify the owner’s home chat and, only when you ask, send the package links and instructions there. Confirming a project request creates a workspace and starts the default agent on the selected computer.
 - **Paired Macs.** For a remote bot, enable the same source for bots on both Macs. The plugins compare short-lived hashes via Orca’s plugin logs. Bot names, paths and file contents are omitted from these scan records. If the result is missing or stale, use **Check status**. A remote project needs a ready Orca Git project with a matching GitHub `origin` and a default agent on the other Mac. The other Mac only needs the plugin for remote **bot** checks.
 - **Settings.** Choices are per device and plugin key. When moving from a local build or a different publisher, record your settings, disable the previous copy and add the sources again. Run one copy per device to avoid duplicate notices and ambiguous remote status.
 
@@ -68,6 +80,12 @@ A bot receives the message as the owner. A busy bot queues it. For a project, th
 orca plugin update game-dev-rta-club.agent-package-manager
 orca plugin open game-dev-rta-club.agent-package-manager --panel panel
 ```
+
+Orca can automatically update the plugin itself when installed from its catalog. Installing or updating a skill package still requires your request.
+
+## License
+
+This community plugin is distributed under the [MIT License](LICENSE). Packages you add keep their own licenses. The project is independent of Orca and GitHub.
 
 ## Development
 

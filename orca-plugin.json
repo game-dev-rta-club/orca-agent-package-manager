@@ -2,9 +2,21 @@
   "manifestVersion": 2,
   "id": "agent-package-manager",
   "name": "orca-agent-package-manager",
-  "version": "0.13.0",
-  "description": "Check for skill updates in Orca. Ask a bot to install selected packages or an agent to open project pull requests.",
+  "version": "0.13.1",
+  "license": "MIT",
+  "description": "Check for missing or outdated skills on macOS. Choose packages, then ask a bot to install them or an agent to open pull requests.",
   "icon": "assets/package.png",
+  "cover": {
+    "path": "docs/cover.png",
+    "alt": "Agent Package Manager with an install and an update selected for the Game Design bot."
+  },
+  "screenshots": [
+    {
+      "path": "docs/overview.png",
+      "alt": "The light Packages panel lists two skills repositories. The dark Settings panel shows separate switches for bots and projects.",
+      "caption": "Choose which repositories to check, then review installs and updates together."
+    }
+  ],
   "repository": "https://github.com/game-dev-rta-club/orca-agent-package-manager",
   "engines": { "orca": ">=1.4.314" },
   "execution": "trusted-worker",
