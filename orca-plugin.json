@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
   "id": "agent-package-manager",
-  "name": "orca-agent-package-manager",
-  "version": "0.13.1",
+  "name": "Agent Package Manager for Orca",
+  "version": "0.13.2",
   "license": "MIT",
   "description": "Check for missing or outdated skills on macOS. Choose packages, then ask a bot to install them or an agent to open pull requests.",
   "icon": "assets/package.png",

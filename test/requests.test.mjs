@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFile } from 'node:fs/promises'
 import { requestSender } from '../src/requests.mjs'
 import { pairedProjects } from '../src/remote.mjs'
 import { fromScan, observation, scanLine } from '../src/observations.mjs'
@@ -116,9 +117,15 @@ test('状態不明・照合結果なしでは送信の準備に入らない', as
 })
 test('同じプラグインの新しい記録だけを参照し、記録で宛先を決めずに更新の依頼を送る', async () => {
   const proof = observation(id, pkg, { state: 'update', from: '1'.repeat(40) })
-  for (const publisher of ['game-dev-rta-club', 'local']) {
+  const { name } = JSON.parse(await readFile(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
+  for (const [publisher, displayName] of [
+    ['game-dev-rta-club', name],
+    ['local', name],
+    ['game-dev-rta-club', 'orca-agent-package-manager'],
+    ['local', 'orca-agent-package-manager'],
+  ]) {
     const pluginKey = publisher + '.agent-package-manager'
-    const plugin = { pluginKey, name: 'orca-agent-package-manager', status: 'running' }
+    const plugin = { pluginKey, name: displayName, status: 'running' }
     const logs = { pluginKey, lines: [{ ts: Date.now(), level: 'info', line: scanLine([proof]) }] }
     const { remote, calls, sender } = rig({ 'plugin list': { plugins: [plugin] }, 'plugin logs': logs })
     const lookup = await remote.observations(host)
@@ -138,6 +145,7 @@ test('同じプラグインの新しい記録だけを参照し、記録で宛�
     assert.ok(!body.includes('1'.repeat(40)))
     for (const plugins of [
       [plugin, plugin],
+      [{ ...plugin, name: 'Unrelated plugin' }],
       [{ ...plugin, pluginKey: 'other.agent-package-manager' }],
       [{ ...plugin, status: 'disabled' }],
       [{ ...plugin, needsReconsent: true }],

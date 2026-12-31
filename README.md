@@ -1,4 +1,4 @@
-# Orca Agent Package Manager
+# Agent Package Manager for Orca
 
 English · [日本語](README.ja.md) · [MIT](LICENSE)
 
@@ -15,7 +15,9 @@ See which skill packages are missing or out of date in the bot or project you ha
 
 Use Orca 1.4.314 or later on macOS, with the Orca CLI, Git, Node.js and [GitHub CLI](https://cli.github.com/). Check that `gh` is signed in to an account that can read the repositories you intend to use.
 
-In **Settings → Plugins**, search for **orca-agent-package-manager** by **game-dev-rta-club**. You can also use **Add plugin → From a Git URL…** and paste `https://github.com/game-dev-rta-club/orca-agent-package-manager`. Review the access request and enable the plugin.
+In **Settings → Plugins**, search for **Agent Package Manager for Orca** by **game-dev-rta-club**. You can also use **Add plugin → From a Git URL…** and paste `https://github.com/game-dev-rta-club/orca-agent-package-manager`. Review the access request and enable the plugin.
+
+If you already use a local build or a copy from another publisher, note your settings and disable that copy before enabling the community version. Orca keeps settings separate for each plugin key. For paired bots, update both Macs so each can recognize the other’s plugin.
 
 ### Install with the CLI
 

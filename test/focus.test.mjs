@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { start, openPanel } from '../src/worker.mjs'
@@ -364,7 +364,8 @@ test('設定からは会話の回答を変更できるが、依頼を送信し�
   assert.deepEqual(f.navigation, [])
 })
 test('ローカル版とGitHub版のどちらでも、そのMacで動くパッケージ管理のパネルIDを指定する', async () => {
-  const name = 'orca-agent-package-manager'
+  const { name } = JSON.parse(await readFile(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
+  assert.doesNotMatch(name, /^orca\b/i)
   for (const pluginKey of ['local.agent-package-manager', 'game-dev-rta-club.agent-package-manager']) {
     for (const panelId of ['panel', 'settings']) {
       const calls = []

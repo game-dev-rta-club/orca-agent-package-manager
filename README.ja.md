@@ -1,4 +1,4 @@
-# Orca Agent Package Manager
+# Agent Package Manager for Orca
 
 [English](README.md) · 日本語 · [MIT](LICENSE)
 
@@ -15,7 +15,9 @@ Orca で開いている bot やプロジェクトに、まだ入っていない�
 
 macOS の Orca 1.4.314 以降、Orca CLI、Git、Node.js、[GitHub CLI](https://cli.github.com/) を使います。配布元と導入先を読めるアカウントで `gh` にログインしておきます。
 
-Orca の **Settings → Plugins** で **orca-agent-package-manager** を検索します。**Add plugin → From a Git URL…** から `https://github.com/game-dev-rta-club/orca-agent-package-manager` を入力しても導入できます。公開者が **game-dev-rta-club** であることと要求される権限を確認してから有効にしてください。
+Orca の **Settings → Plugins** で **Agent Package Manager for Orca** を検索します。**Add plugin → From a Git URL…** から `https://github.com/game-dev-rta-club/orca-agent-package-manager` を入力しても導入できます。公開者が **game-dev-rta-club** であることと要求される権限を確認してから有効にしてください。
+
+ローカル版や公開者が異なる版から移る場合は、設定を控え、以前の版を無効にしてからコミュニティ版を有効にします。設定はプラグインのキーごとに保存されます。ペアリング先の bot を使う場合は、お互いのプラグインを認識できるよう両方の Mac を更新してください。
 
 コマンドラインからも導入できます。
 

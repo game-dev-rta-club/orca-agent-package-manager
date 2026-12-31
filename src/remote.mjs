@@ -3,9 +3,10 @@ import { githubOrigin, mapLimited } from './discovery.mjs'
 import { fromScan } from './observations.mjs'
 
 // Only read diagnostics from the published plugin or an explicit local install.
+// Paired computers can still be running the pre-catalog display name.
 export const isPackageManager = (plugin) =>
   ['local.agent-package-manager', 'game-dev-rta-club.agent-package-manager'].includes(plugin.pluginKey) &&
-  plugin.name === 'orca-agent-package-manager' &&
+  ['Agent Package Manager for Orca', 'orca-agent-package-manager'].includes(plugin.name) &&
   plugin.status === 'running' &&
   !plugin.needsReconsent
 
