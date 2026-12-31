@@ -42,6 +42,7 @@ export default /** @type {const} */ ({
   includeOnly: '僅開啟通知',
   includeOnlyHint: '開啟通知，不傳送請求。',
   statusRemote: '未檢查',
+  linkedCopy: '內容有差異時，機器人會備份對應的技能連結，改用自己的副本。共用檔案保持不變。',
   statusLinked: '已連結 · 最新',
   statusInstall: '未安裝',
   statusPartial: '部分未安裝',

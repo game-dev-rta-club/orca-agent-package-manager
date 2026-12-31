@@ -53,9 +53,9 @@ export function visibleSnapshot(data, epoch) {
 
 const badges = {
   warning: '⚠️ Packages · Check needed',
-  update: '🔔 Packages · Update available',
-  install: '🟠 Packages · Not installed',
-  partial: '🟠 Packages · Incomplete',
+  update: '🔴 Packages · Update available',
+  install: '🔴 Packages · Not installed',
+  partial: '🔴 Packages · Incomplete',
   remote: '🟠 Packages · Not checked',
   target: '🟠 Packages · Preferences',
 }

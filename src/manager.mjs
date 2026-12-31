@@ -292,11 +292,13 @@ export function manager(
   const source = (name, force) => cached(name, () => sourceInfo(api, name), force)
   let lastReport = 0,
     lastRevision = -1
+  // A paired Mac can open these bots even if it has no bots of its own.
+  const hasPeers = () => roster?.hasPeers ?? !!roster?.paired.length
   // The one-minute report can fall between expiry of the 15-minute source
   // cache and the next five-minute panel scan. Refresh through the same cache
   // before reading local files. Never advertise a stale version after failure.
   async function reportLocal(c, bots, force = false) {
-    if (!report || !roster?.paired.length) return
+    if (!report || !hasPeers()) return
     if (!force && lastRevision === c.revision && clock() - lastReport < 30000) return
     const tokens = []
     for (const s of c.sources) {
@@ -314,7 +316,7 @@ export function manager(
     lastRevision = c.revision
   }
   async function refreshLocal() {
-    if (!report || !roster?.paired.length) return
+    if (!report || !hasPeers()) return
     await reportLocal(await config(), (await listBots(root)).bots, true)
   }
   const readPeer = async (id) => {
@@ -331,7 +333,11 @@ export function manager(
     const local = await inspectInstalled(bot, pkg, storage, save)
     return {
       state: local.state,
-      from: local.from,
+      // A shared link can change independently of the last verified version.
+      from: local.changedLink ? null : local.from,
+      ...(local.links
+        ? { links: local.changedLink ? 'copy' : 'keep', proof: observation(bot.id, pkg, local) }
+        : {}),
       ...(local.state === 'install' && local.present.length ? { partial: true } : {}),
     }
   }
@@ -358,7 +364,7 @@ export function manager(
     const c = await config()
     // Invalidate the last paired scan once, then stop polling an empty source list.
     if (!c.sources.length && roster) {
-      if (roster.paired.length) report?.(scanLine([]))
+      if (hasPeers()) report?.(scanLine([]))
       roster = undefined
     }
     const { bots, warnings, labels, unreachableHosts } = c.sources.length
@@ -643,7 +649,7 @@ export function manager(
       if (pkg.version !== item.version || (item.to && item.to !== pkg.head))
         throw Error(s.name + ' に新しい版が届きました。内容を再確認してください。')
       const data = { source: s.name, head: pkg.head, version: pkg.version }
-      let state
+      let state, links
       if (forBot) {
         // This parallel recheck is read-only. Only serialized scans save observations.
         const local = await inspectBot(dest, pkg, peer, false)
@@ -659,6 +665,7 @@ export function manager(
           throw Error('このbotの状態を再確認してください。')
         if (dest.paired) data.proof = local.proof
         else data.from = local.from
+        links = local.links
       } else {
         const status = await project(target, pkg, !skip, false)
         state = status.state
@@ -688,7 +695,7 @@ export function manager(
         )
           throw Error('依頼の状態が変わりました。再確認してください。')
       } else if (prior) throw Error('この版は依頼済みです。')
-      return { s, pkg, state, data }
+      return { s, pkg: links ? { ...pkg, links } : pkg, state, data }
     })
     // Only the left column may contribute skills, conflict checks or a prompt.
     const plans = verified.slice(0, requestCount)

@@ -42,6 +42,7 @@ export default /** @type {const} */ ({
   includeOnly: '仅开启通知',
   includeOnlyHint: '开启通知，不发送请求。',
   statusRemote: '未检查',
+  linkedCopy: '内容有差异时，机器人会备份对应的技能链接，改用自己的副本。共享文件保持不变。',
   statusLinked: '已链接 · 最新',
   statusInstall: '未安装',
   statusPartial: '部分未安装',

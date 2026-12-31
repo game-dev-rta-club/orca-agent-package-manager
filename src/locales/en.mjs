@@ -42,6 +42,8 @@ export default /** @type {const} */ ({
   includeOnly: 'Enable notifications only',
   includeOnlyHint: 'Enable notifications without sending a request.',
   statusRemote: 'Not checked',
+  linkedCopy:
+    'The bot will back up links to differing skills and install its own copies. Shared files stay unchanged.',
   statusLinked: 'Linked · Up to date',
   statusInstall: 'Not installed',
   statusPartial: 'Partly installed',

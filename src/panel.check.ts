@@ -54,6 +54,21 @@ export const projectSelection: Snapshot = {
 }
 const check = (data: Snapshot) => ({ requests: { 'packages.read': () => data } })
 export default defineCheck({
+  linkedPartial: check({
+    ...demo,
+    scope: { kind: 'bot', id: 'paired:desktop:a' },
+    focused: 'paired:desktop:a',
+    bots: [{ id: 'paired:desktop:a', name: 'Editor (Desktop)' }],
+    rows: [
+      { ...entry, bot: 'paired:desktop:a', state: 'install', links: 'keep', partial: true, proof: 'preview' },
+    ],
+    projects: [],
+  }),
+  linkedUpdate: check({
+    ...demo,
+    rows: [{ ...entry, bot: 'a', state: 'update', links: 'copy', proof: 'preview' }],
+    projects: [],
+  }),
   quickStart: check({
     ...selection,
     bots: [{ id: 'a', name: 'Game Design' }],

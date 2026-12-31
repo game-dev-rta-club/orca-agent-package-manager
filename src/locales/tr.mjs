@@ -42,6 +42,8 @@ export default /** @type {const} */ ({
   includeOnly: 'Yalnızca bildirimleri aç',
   includeOnlyHint: 'İstek göndermeden bildirimleri aç.',
   statusRemote: 'Kontrol edilmedi',
+  linkedCopy:
+    'Bot, farklı olan becerilerin bağlantılarını yedekleyip kendi kopyalarını kurar. Paylaşılan dosyalar değişmez.',
   statusLinked: 'Bağlı · Güncel',
   statusInstall: 'Kurulmadı',
   statusPartial: 'Kısmen kuruldu',

@@ -5,12 +5,18 @@ import { createHash } from 'node:crypto'
 // Never log bot IDs, repository names, paths, commits, settings or errors.
 const prefix = 'packages.scan.v1 '
 const states = ['install', 'partial', 'update', 'current', 'linked', 'repair', 'adopt', 'conflict']
+// Older senders must not offer a plain install for a package with shared links.
+const withLinks = ['links-partial', 'links-update', 'links-repair', 'copy-update']
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
 const key = (id, pkg, state) => digest(id, pkg.name, pkg.version, state)
 
 export function observation(id, pkg, local) {
   const state = local.state === 'install' && local.present?.length ? 'partial' : local.state
   if (!states.includes(state)) return ''
+  if (local.links) {
+    const token = key(id, pkg, local.changedLink ? 'copy-update' : 'links-' + state)
+    return token + '.' + digest(token, local.from, local.links)
+  }
   const token = key(id, pkg, state)
   // A changed prior revision invalidates the selection before the sender hands it off.
   return state === 'update' || state === 'repair' ? token + '.' + digest(token, local.from) : token
@@ -28,21 +34,24 @@ export function fromScan(lines, now = Date.now()) {
     return () => undefined
   const tokens = entry.line.slice(prefix.length).split(' ')
   return (id, pkg) => {
-    const possible = new Map(states.map((state) => [key(id, pkg, state), state]))
+    const possible = new Map([...states, ...withLinks].map((state) => [key(id, pkg, state), state]))
     const matches = tokens.filter((token) => possible.has(token.split('.')[0]))
     if (matches.length !== 1) return
     const [proof] = matches
-    const state = possible.get(proof.split('.')[0])
+    const kind = possible.get(proof.split('.')[0])
+    const links = withLinks.includes(kind)
+    const state = links ? kind.split('-')[1] : kind
     if (
-      !(state === 'update' || state === 'repair' ? /^[a-f0-9]{24}\.[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/).test(
-        proof,
-      )
+      !(
+        links || state === 'update' || state === 'repair' ? /^[a-f0-9]{24}\.[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/
+      ).test(proof)
     )
       return
     return {
       // An older peer called an exact match without a lock "adopt".
       state: state === 'partial' ? 'install' : state === 'adopt' ? 'current' : state,
       ...(state === 'partial' ? { partial: true } : {}),
+      ...(links ? { links: kind === 'copy-update' ? 'copy' : 'keep' } : {}),
       proof,
       checkedAt: entry.ts,
     }

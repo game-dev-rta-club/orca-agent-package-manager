@@ -167,8 +167,8 @@ function list(key: string, rows: Choice[], ui: Handlers) {
                       {owner}
                     </Text>
                   </Box>
-                  <Text muted size="xs">
-                    ·
+                  <Text size="xs" muted={value === 'defer'}>
+                    {value === 'defer' ? '·' : '🔴'}
                   </Text>
                   <Box shrink={false} maxWidth={170}>
                     <Text

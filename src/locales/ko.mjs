@@ -42,6 +42,8 @@ export default /** @type {const} */ ({
   includeOnly: '알림만 켜기',
   includeOnlyHint: '요청은 보내지 않고 알림만 켭니다.',
   statusRemote: '미확인',
+  linkedCopy:
+    '내용이 다른 스킬의 링크를 백업하고 이 봇 전용 복사본을 설치합니다. 공유 파일은 변경하지 않습니다.',
   statusLinked: '링크됨 · 최신',
   statusInstall: '미설치',
   statusPartial: '일부 미설치',

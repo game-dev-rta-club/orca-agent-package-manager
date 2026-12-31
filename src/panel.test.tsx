@@ -225,11 +225,13 @@ test('片方だけ導入済みの場合は一部未インストールと明示�
   const item = { ...projectSelection.projects[0], partial: true }
   await view.post('packages.changed', { ...projectSelection, projects: [item] })
   assert.ok(view.find({ text: '一部未インストール' }))
+  assert.ok(view.find({ text: '🔴' }))
   checkChoices(view, choice(0), 'インストールする')
   assert.ok(view.find({ text: 'インストールをagentに依頼' }))
   await view.press({ label: item.source + ' のプロジェクト通知設定' })
   assert.equal(view.find({ text: /Actions|毎日更新を確認/ }), null)
   await view.press(option(choice(0), 'defer'))
+  assert.equal(view.find({ text: '🔴' }), null)
   assert.ok(view.find({ text: '今後は通知しない' }))
   assert.equal(view.find({ text: '次の版で通知' }), null)
   assert.equal(calls.length, 0)
@@ -383,6 +385,27 @@ test('botとプロジェクトの再依頼はボタン1回でその1件だけを
   assert.equal(view.find({ text: '再依頼する' }), null)
   await finish()
 })
+test('リンク先と違う版は両端末で同じ更新操作になり、見送るとコピーの案内も消える', async () => {
+  for (const id of ['a', 'paired:mac:other']) {
+    const { view, calls, finish } = await show()
+    const { from, ...row } = demo.rows[1]
+    await view.post('packages.changed', {
+      ...selection,
+      scope: { kind: 'bot', id },
+      bots: [{ name: 'Bot', id }],
+      rows: [{ ...row, bot: id, proof: 'example', links: 'copy' }],
+    })
+    checkChoices(view, choice(0), 'この版に更新する')
+    assert.ok(view.find({ text: '🔴' }))
+    assert.ok(view.find({ text: /このbot専用のコピー/ }))
+    await view.press(option(choice(0), 'defer'))
+    assert.equal(view.find({ text: /このbot専用のコピー|🔴/ }), null)
+    assert.ok(view.find({ text: '次の版で通知' }))
+    assert.equal(calls.length, 0)
+    await finish()
+  }
+})
+
 test('ペアリング先の選択は配布元ごとに別の照合結果を維持する', async () => {
   const { view, calls, finish } = await show()
   const id = 'paired:mac:other'
@@ -393,7 +416,9 @@ test('ペアリング先の選択は配布元ごとに別の照合結果を維�
     bots: [{ name: 'ペアリング先', id }],
     rows,
   })
+  assert.equal(view.findAll({ type: 'Text', text: '🔴' }).length, 3)
   await view.press(option(choice(1), 'defer'))
+  assert.equal(view.findAll({ type: 'Text', text: '🔴' }).length, 2)
   await view.press({ text: 'インストールをbotに依頼' })
   assert.equal(calls.length, 1)
   assert.equal(calls[0].bot, id)

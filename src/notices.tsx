@@ -355,7 +355,9 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
       {choices}
     </Stack>
   )
-  if (r.request) return { card: sent(r.request, { ...destination, ...data }, ui, botStatus(r), menu, detail) }
+  const warning = r.links === 'copy' ? t('linkedCopy') : undefined
+  if (r.request)
+    return { card: sent(r.request, { ...destination, ...data }, ui, botStatus(r), menu, detail, warning) }
   if (retry)
     return {
       card: packageCard(
@@ -414,6 +416,7 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
       detail,
       tip,
       label: r.partial ? status('partial') : status(state),
+      warning,
       command: t('askBot'),
     },
   }

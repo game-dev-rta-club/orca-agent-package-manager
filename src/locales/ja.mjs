@@ -42,6 +42,7 @@ export default /** @type {const} */ ({
   includeOnly: '対象に追加するだけ',
   includeOnlyHint: '通知の対象に追加します。依頼は送りません。',
   statusRemote: '未確認',
+  linkedCopy: '内容が異なるリンクはバックアップし、このbot専用のコピーに切り替えます。共有先は変更しません。',
   statusLinked: 'リンク済み・最新',
   statusInstall: '未インストール',
   statusPartial: '一部未インストール',

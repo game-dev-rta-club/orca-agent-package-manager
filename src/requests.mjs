@@ -69,7 +69,16 @@ export function brief(request, sources) {
       : updating
         ? 'In this bot’s `skills/` directory, please update all skills and accompanying files from the listed packages to the linked versions.'
         : 'Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.'
-  return [...header, task, '', 'Please share the result in this chat.'].join('\n')
+  const instructions = [task]
+  if (sources?.some((pkg) => pkg.links === 'copy'))
+    instructions.push(
+      'Keep matching skill symlinks intact. If a linked skill needs a different version, back up the symlink outside `skills/` and install a copy for this bot only. Leave shared files untouched.',
+    )
+  else if (sources?.some((pkg) => pkg.links === 'keep'))
+    instructions.push(
+      'Keep existing skill symlinks and their targets intact. Install only missing or outdated files in this bot’s own folders.',
+    )
+  return [...header, ...instructions, '', 'Please share the result in this chat.'].join('\n')
 }
 
 export function requestSender(exe, createWorkspace, run = cli) {

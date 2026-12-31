@@ -42,6 +42,8 @@ export default /** @type {const} */ ({
   includeOnly: 'Solo activar avisos',
   includeOnlyHint: 'Activar las notificaciones sin enviar una solicitud.',
   statusRemote: 'Sin comprobar',
+  linkedCopy:
+    'El bot guardará los enlaces a las habilidades que difieran e instalará copias propias. Los archivos compartidos no cambiarán.',
   statusLinked: 'Enlazado · Al día',
   statusInstall: 'Sin instalar',
   statusPartial: 'Instalación parcial',

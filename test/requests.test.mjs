@@ -187,6 +187,7 @@ test('Orcaの一覧にあるbotを端末に対応付け、停止・曖昧な端�
   }
   const { remote } = rig(available)
   assert.deepEqual(await remote.roster(), {
+    hasPeers: true,
     localIds: [id],
     unreachableHosts: [],
     labels: [

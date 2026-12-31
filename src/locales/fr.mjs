@@ -42,6 +42,8 @@ export default /** @type {const} */ ({
   includeOnly: 'Activer les notifications seules',
   includeOnlyHint: 'Activer les notifications sans envoyer de demande.',
   statusRemote: 'Non vérifié',
+  linkedCopy:
+    'Le bot sauvegardera les liens vers les compétences qui diffèrent et installera ses propres copies. Les fichiers partagés resteront intacts.',
   statusLinked: 'Lié · À jour',
   statusInstall: 'Non installé',
   statusPartial: 'Installation partielle',

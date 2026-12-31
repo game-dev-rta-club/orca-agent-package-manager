@@ -140,7 +140,7 @@ test('同名のbotも作業場所で特定する。切替直後の旧ボタン�
     first.rows.map((r) => r.bot),
     ['a'],
   )
-  assert.equal(f.bars.at(-1).text, '🟠 Packages · Not installed')
+  assert.equal(f.bars.at(-1).text, '🔴 Packages · Not installed')
   f.switchTo('folder:b')
   assert.deepEqual(f.view().rows, [])
   assert.equal(f.view().scope.kind, 'loading')
@@ -207,7 +207,7 @@ test('別端末の記録がなければ配布元だけが変わっても更新�
   assert.deepEqual(f.sent, [])
   verified = true
   await f.read()
-  assert.equal(f.bars.at(-1).text, '🔔 Packages · Update available')
+  assert.equal(f.bars.at(-1).text, '🔴 Packages · Update available')
   await f.request('requestBot')
   assert.deepEqual(f.sent, [{ id: remoteId, state: 'update', folder: 'folder:r' }])
   verified = false
@@ -268,7 +268,7 @@ test('同じGitHubリポジトリでもアクティブなプロジェクトだ�
   const panel = visibleSnapshot(data, 1)
   assert.deepEqual(panel.projects[0].projects, [other])
   assert.deepEqual(panel.rows, [])
-  assert.equal(statusItem(panel).text, '🔔 Packages · Update available')
+  assert.equal(statusItem(panel).text, '🔴 Packages · Update available')
   assert.equal(statusItem({ ...panel, projects: [{ ...panel.projects[0], skipped: true }] }).visible, false)
   assert.equal(statusItem({ ...panel, projects: [] }).visible, false)
   assert.equal(

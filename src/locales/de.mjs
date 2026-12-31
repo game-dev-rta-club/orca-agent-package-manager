@@ -42,6 +42,8 @@ export default /** @type {const} */ ({
   includeOnly: 'Nur Benachrichtigungen aktivieren',
   includeOnlyHint: 'Benachrichtigungen aktivieren, ohne eine Anfrage zu senden.',
   statusRemote: 'Nicht geprüft',
+  linkedCopy:
+    'Der Bot sichert Links zu abweichenden Skills und installiert eigene Kopien. Gemeinsame Dateien bleiben unverändert.',
   statusLinked: 'Verknüpft · Aktuell',
   statusInstall: 'Nicht installiert',
   statusPartial: 'Teilweise installiert',

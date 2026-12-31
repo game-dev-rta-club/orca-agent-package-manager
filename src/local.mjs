@@ -103,6 +103,7 @@ async function scan(bot, pkg, transaction, records) {
     )
   const disk = metadata && (await stat(file)) ? reference(readLock(await regular(file), pkg.name)) : null
   const wanted = reference(pkg)
+  const current = new Map(wanted.skills)
   const history = records?.[pkg.name]
   let old = readReference(history?.installed) ?? disk
   const recent = (history?.recent ?? []).map(readReference)
@@ -128,14 +129,18 @@ async function scan(bot, pkg, transaction, records) {
     for (const name of names) {
       const path = join(base, name)
       if ((await stat(path))?.isSymbolicLink()) {
-        // Existing Orca project links belong to their source, never replace them.
+        // The notification scan counts a linked skill just like a copy. The
+        // legacy writer must never stage or replace a link, even in a mix.
         const resolved = await realpath(path).catch(() => null)
-        const expected = pkg.files.filter((f) => f.path.startsWith(name + '/'))
-        if (!resolved?.endsWith('/skills/' + name) || old || !expected.length)
+        if (!resolved?.endsWith('/skills/' + name) || (!records && old) || !entries.includes(name))
           throw Error(name + ' のリンク先を確認してください。')
         const files = await filesAt(dirname(resolved), name)
-        if (fingerprint(files) !== fingerprint(expected))
+        if (!files.some((f) => f.path === name + '/SKILL.md'))
+          throw Error(name + ' のリンク先を確認してください。')
+        const hash = fingerprint(files)
+        if (!records && hash !== current.get(name))
           throw Error(name + ' のリンク先に差分があります。リンク先で更新してください。')
+        if (records) actual.set(name, hash)
         linked.push(name)
         continue
       }
@@ -145,7 +150,7 @@ async function scan(bot, pkg, transaction, records) {
     }
   }
   const present = [...actual.keys()]
-  if (linked.length) {
+  if (!records && linked.length) {
     if (linked.length !== names.length)
       throw Error('一部が外部リンクです。リンク先と導入状況をご確認ください。')
     return { state: 'linked', from: pkg.head, names, present }
@@ -155,25 +160,31 @@ async function scan(bot, pkg, transaction, records) {
     ref && actual.size === ref.skills.length && ref.skills.every(([name, hash]) => actual.get(name) === hash)
   // A request is never proof of installation. Even when a previous release
   // was requested just before HEAD moved, only accept a complete file match.
-  if (records && exact(wanted))
-    return { state: 'current', from: wanted.head, names, present, record: { installed: wanted } }
+  if (records && exact(wanted)) {
+    const state = linked.length === names.length ? 'linked' : 'current'
+    return { state, from: wanted.head, names, present, record: { installed: wanted } }
+  }
   const matched = recent.find(exact)
   if (matched) old = matched
   else if (exact(disk) || (disk?.version === wanted.version && !exact(old))) old = disk
-  const expected = new Map((old || wanted).skills)
+  const expected = old ? new Map(old.skills) : current
+  const changedLink = linked.some((name) => actual.get(name) !== current.get(name))
   for (const [name, hash] of actual) {
+    // A different linked version can be installed as a bot-local copy
+    // without writing to the shared directory. Keep protecting local edits.
+    if (linked.includes(name) || (linked.length && hash === current.get(name))) continue
     if (hash !== expected.get(name)) throw Error(name + ' に独自の変更があります。上書きしません。')
   }
-  const state = !old
-    ? present.length === names.length
-      ? 'adopt'
-      : 'install'
-    : old.version !== pkg.version
-      ? 'update'
-      : present.length < names.length
-        ? 'repair'
-        : 'current'
+  const incomplete = present.length < names.length
+  let state
+  if (changedLink || (old && old.version !== pkg.version)) state = 'update'
+  else if (old) state = incomplete ? 'repair' : 'current'
+  else state = incomplete ? 'install' : 'adopt'
   const result = { state, from: old?.head ?? null, names, present }
+  if (linked.length) {
+    result.links = linked.map((name) => [name, actual.get(name)])
+    result.changedLink = changedLink
+  }
   if (records) {
     // A queued bot can still be copying the previous offer after a refresh.
     // Keep a bounded history, separate from the verified installed version.

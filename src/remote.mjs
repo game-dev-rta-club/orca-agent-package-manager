@@ -111,7 +111,7 @@ export function pairedProjects(exe, run = cli) {
       if (!offline) out.push({ id, name, paired: true })
       else labels.push({ id, name })
     }
-    return { localIds, paired: out, labels, unreachableHosts }
+    return { localIds, paired: out, labels, unreachableHosts, hasPeers: paired.length > 0 }
   }
   // A paired workspace may be absent from workspace.list. Resolve it on the
   // paired machine. Paths and chat data stay out of storage and panel events.

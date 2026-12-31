@@ -21,6 +21,7 @@ export type RowInfo = {
   request?: Receipt
   bot: string
   reconfirm?: boolean
+  links?: 'keep' | 'copy'
   partial?: boolean
   observed?: State | 'partial'
   checkedAt?: number
