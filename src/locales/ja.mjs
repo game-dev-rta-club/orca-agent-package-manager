@@ -148,6 +148,7 @@ export default /** @type {const} */ ({
   skills: 'スキル',
   installSkills: 'スキルとして導入',
   copyFolder: 'そのままコピー',
+  registerCodexHook: 'コピーと Codex への登録を依頼',
   addFolder: 'フォルダを追加',
   folderFor: '{name} からフォルダを追加',
   removeFolder: '{name} の {folder}/ を対象から外す',

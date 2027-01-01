@@ -1412,3 +1412,18 @@ test('追加フォルダはリポジトリの設定で選択し、スキルと�
   assert.equal(remove.view.find({ text: 'そのままコピー' }), null)
   await remove.finish()
 })
+
+test('Codex 用フックの登録依頼は該当するフォルダだけに表示する', async () => {
+  const snapshot = (codexHook: boolean) => ({
+    ...demo,
+    sources: [{ ...demo.sources[0], folders: ['hooks', 'instructions'], codexHook }],
+  })
+  const enabled = await showSettings(snapshot(true))
+  assert.ok(enabled.view.find({ text: 'コピーと Codex への登録を依頼' }))
+  assert.ok(enabled.view.find({ text: 'そのままコピー' }))
+  assert.deepEqual(enabled.calls, [])
+  await enabled.finish()
+  const other = await showSettings(snapshot(false))
+  assert.equal(other.view.find({ text: 'コピーと Codex への登録を依頼' }), null)
+  await other.finish()
+})

@@ -149,6 +149,7 @@ export default /** @type {const} */ ({
   skills: 'Навыки',
   installSkills: 'Установить как навыки',
   copyFolder: 'Копировать как есть',
+  registerCodexHook: 'Копировать и зарегистрировать в Codex',
   addFolder: 'Добавить папку',
   folderFor: 'Добавить папку из {name}',
   removeFolder: 'Не копировать {folder}/ из {name}',

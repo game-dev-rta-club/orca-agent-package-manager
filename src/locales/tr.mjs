@@ -149,6 +149,7 @@ export default /** @type {const} */ ({
   skills: 'Beceriler',
   installSkills: 'Beceri olarak yükle',
   copyFolder: 'Aynen kopyala',
+  registerCodexHook: 'Kopyala ve Codex’e kaydet',
   addFolder: 'Klasör ekle',
   folderFor: '{name} paketinden klasör ekle',
   removeFolder: '{name} paketindeki {folder}/ klasörünü kopyalamayı durdur',

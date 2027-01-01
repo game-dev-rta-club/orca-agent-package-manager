@@ -1,3 +1,4 @@
+import { hasCodexHook } from './codex-hook.mjs'
 import { randomUUID } from 'node:crypto'
 import { requestJobs } from './request-data.mjs'
 import { ownerChat } from './remote.mjs'
@@ -49,58 +50,93 @@ export function brief(request, sources) {
     const label = mixed ? (update(job) ? 'Update ' : 'New ') : ''
     return '- ' + label + packageLink(job, sources?.[i])
   })
-  const header = ['**Packages**', '', ...items, '', '**Request**', '']
-  // Stage outside the destination: skills add may replace whole directories.
-  // Never interpolate package data into a shell command.
-  const install = [
-    "For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. " +
-      'Replace SOURCE with the first URL on that package’s line.',
-    'Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.',
-    'Merge only complete, verified skill entries into `skills-lock.json` at the ' + (request.target ? 'project' : 'bot') + ' root.',
-  ]
-  const copy = sources?.some((pkg) => pkg.copies?.length)
-    ? [
-        'Copy only the additional folders linked beside each package to the ' +
-          (request.target ? 'project' : 'bot') +
-          ' root, preserving their relative paths and contents. Leave other files in shared folders intact.',
-      ]
-    : []
-  if (request.target) {
-    const task = mixed
-      ? 'install the new packages and update the others to the linked versions'
-      : updating
-        ? 'update the packages to the linked versions'
-        : 'install the linked versions'
-    return [
-      ...header,
-      'In `' + request.target + '`, please ' + task + '.',
-      'Include all skills and accompanying files from each package in both `.agents/skills/` and `.claude/skills/`.',
-      ...install,
-      ...copy,
-      '',
-      items.length === 1
-        ? 'Open a pull request and include the package’s source link in its description.'
-        : 'Open a separate pull request for each package. Include its source link in the description.',
-      'Do not merge. Share the pull request ' + (items.length === 1 ? 'URL' : 'URLs') + ' in this chat.',
-    ].join('\n')
-  }
+  const root = request.target ? 'project' : 'bot'
   const task = mixed
-    ? 'In this bot’s `skills/` directory, please install the new packages and update the others to the linked versions. Include all skills and accompanying files.'
-    : request.action === 'repair'
-      ? 'Please restore only the skills and accompanying files missing from this bot’s `skills/` directory.'
-      : updating
-        ? 'In this bot’s `skills/` directory, please update all skills and accompanying files from the listed packages to the linked versions.'
-        : 'Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.'
-  const instructions = [task, ...install, ...copy]
-  if (sources?.some((pkg) => pkg.links === 'copy'))
-    instructions.push(
-      'Keep matching skill symlinks intact. If a linked skill needs a different version, back up the symlink outside `skills/` and install a copy for this bot only. Leave shared files untouched.',
+    ? 'install the new packages and update the others to the linked versions'
+    : updating
+      ? 'update the packages to the linked versions'
+      : 'install the linked versions'
+  const goal = request.target
+    ? 'In `' + request.target + '`, please ' + task + '.'
+    : mixed
+      ? 'In this bot’s `skills/` directory, please ' + task + '. Include all skills and accompanying files.'
+      : request.action === 'repair'
+        ? 'Please restore only the skills and accompanying files missing from this bot’s `skills/` directory.'
+        : updating
+          ? 'In this bot’s `skills/` directory, please update all skills and accompanying files from the listed packages to the linked versions.'
+          : 'Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.'
+
+  // Stage outside the destination: skills add may replace whole directories.
+  // Commands are fixed. Never interpolate package data into a shell command.
+  const lines = [
+    '**Packages**',
+    '',
+    ...items,
+    '',
+    '**Request**',
+    '',
+    goal,
+    '',
+    '**1. Stage and verify skills**',
+    "- For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.",
+    '- Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.',
+  ]
+  if (request.target)
+    lines.push('- Include all skills and accompanying files in both `.agents/skills/` and `.claude/skills/`.')
+  else if (sources?.some((pkg) => pkg.links === 'copy'))
+    lines.push(
+      '- Keep matching skill symlinks intact. If a linked skill needs a different version, back up the symlink outside `skills/` and install a copy for this bot only. Leave shared files untouched.',
     )
   else if (sources?.some((pkg) => pkg.links === 'keep'))
-    instructions.push(
-      'Keep existing skill symlinks and their targets intact. Install only missing or outdated files in this bot’s own folders.',
+    lines.push(
+      '- Keep existing skill symlinks and their targets intact. Install only missing or outdated files in this bot’s own folders.',
     )
-  return [...header, ...instructions, '', 'Please share the result in this chat.'].join('\n')
+  lines.push(
+    '- Merge only complete, verified skill entries into `skills-lock.json` at the ' + root + ' root.',
+  )
+
+  if (sources?.some((pkg) => pkg.copies?.length))
+    lines.push(
+      '',
+      '**2. Copy additional folders**',
+      '- Copy only the additional folders linked beside each package to the ' +
+        root +
+        ' root, preserving their relative paths and contents. Leave other files in shared folders intact.',
+    )
+
+  const register = sources?.some(hasCodexHook)
+  if (register) {
+    lines.push(
+      '',
+      '**3. Register the Codex hook**',
+      '- Register this for `game-dev-rta-club/agentic-stack` even if Claude Code is handling the request or the files already match.',
+      '- Review `hooks/agentic-stack/codex-session-start.rb` and `hooks/agentic-stack/setup.rb`. Verify both against the linked commit before running anything from this folder.',
+      '- From the ' +
+        root +
+        ' root run `ruby hooks/agentic-stack/setup.rb`. Preserve other hooks. Do not change Claude Code settings or approve the project or hook for the user.',
+      '- Verify that the agentic-stack SessionStart command appears exactly once in `.codex/hooks.json` for new sessions. If blocked, explain what remains.',
+    )
+    if (request.target)
+      lines.push('- Include the `.codex/hooks.json` change in the agentic-stack pull request.')
+    else
+      lines.push('- The bot may link `.agents/skills` to `skills/`. Check the link target before reporting missing skills.')
+  }
+
+  lines.push('', '**Report**')
+  if (register)
+    lines.push(
+      '- Report file installation, Codex registration and approval separately. If approval is pending or unknown, explain how to check project trust and `/hooks` in Codex.',
+    )
+  if (request.target)
+    lines.push(
+      items.length === 1
+        ? '- Open a pull request and include the package’s source link in its description.'
+        : '- Open a separate pull request for each package. Include its source link in the description.',
+      '- Do not merge. Share the pull request ' + (items.length === 1 ? 'URL' : 'URLs') + ' in this chat.',
+    )
+  else
+    lines.push(register ? '- Please share the result in this chat.' : 'Please share the result in this chat.')
+  return lines.join('\n')
 }
 
 export function requestSender(exe, createWorkspace, run = cli) {

@@ -29,7 +29,11 @@ function plainRequest(text, project = false) {
   )
   assert.doesNotMatch(visible, /[a-f0-9]{24}/)
   for (const hidden of [id, chat, host, bot.name, pkg.version]) assert.ok(!text.includes(hidden))
-  const [target, packages, task, goal, result, ...extra] = text.split('\n\n')
+  const [target, packages, task, objective, steps, report, ...extra] = text.split('\n\n')
+  const goal = objective + '\n' + steps
+  assert.match(steps, /^\*\*1\. Stage and verify skills\*\*\n- /)
+  assert.match(report, /^\*\*Report\*\*\n/)
+  const result = report.split('\n').slice(1).join('\n')
   assert.deepEqual(extra, [])
   assert.deepEqual([target, task], ['**Packages**', '**Request**'])
   const command = "`npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore`"

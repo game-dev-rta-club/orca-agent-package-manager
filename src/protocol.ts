@@ -49,6 +49,7 @@ export type Source = {
   name: string
   folders?: string[]
   available?: string[]
+  codexHook?: boolean
   directory?: string | null
   head: string
   version?: string

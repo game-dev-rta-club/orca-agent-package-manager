@@ -57,6 +57,10 @@ In **Settings**, expand a package and choose **Install folders → Add a folder*
 
 For example, choosing `instructions` asks the bot or project agent to copy `instructions/example/AGENTS.md` once at that same path relative to the destination root. The root `AGENTS.md` and automatic loading settings stay untouched. Skills keep their usual destinations.
 
+When you select `hooks/` from `game-dev-rta-club/agentic-stack`, **Copy and register in Codex** appears if the folder contains both the setup script and the session hook. The request asks the installer, including Claude Code, to review the two files and register the Codex hook. For projects, the agent includes the `.codex/hooks.json` change in the pull request. Other sources and folders stay copy-only.
+
+**Up to date** compares the selected files. Check the bot’s report or the pull request for registration. To run the hook, each user must trust the destination folder and [review the hook in Codex](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks). The installer leaves Claude Code settings and trust decisions untouched.
+
 Removing a folder from the selection leaves existing copies in place. Choices are per Mac. For a paired bot, select the same folders on both Macs.
 
 ## Remove a package or undo an update
@@ -70,20 +74,34 @@ Removing a source or disabling the plugin stops checks. Installed files and earl
 
 The two panels follow Orca’s language setting. They support English, Japanese, Simplified and Traditional Chinese, Korean, Spanish, French, Portuguese, Russian, Turkish and German. Other languages fall back to English. Reopen the panels after a language change. The status bar, command names and **all messages sent to bots and project agents use English**.
 
-Requests use links to exact commits. Each repository is one package. A mixed selection labels each row **New** or **Update**. For example, a single installation looks like this.
+Requests use links to exact commits. Each repository is one package. A mixed selection labels each row **New** or **Update**. This example installs skills and registers a Codex hook.
 
 > **Packages**
 >
-> - [game-dev-rta-club/agentic-stack](https://github.com/game-dev-rta-club/agentic-stack/tree/2310b39102e3f5a72957d73d565f79431c3e89f8/skills)
+> - [game-dev-rta-club/agentic-stack](https://github.com/game-dev-rta-club/agentic-stack/tree/52926edb659f2ad090566b78b38cfaeff7dcedb3/skills) · [`hooks/`](https://github.com/game-dev-rta-club/agentic-stack/tree/52926edb659f2ad090566b78b38cfaeff7dcedb3/hooks)
 >
 > **Request**
 >
 > Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.
-> For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
-> Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
-> Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
 >
-> Please share the result in this chat.
+> **1. Stage and verify skills**
+> - For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
+> - Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
+> - Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
+>
+> **2. Copy additional folders**
+> - Copy only the additional folders linked beside each package to the bot root, preserving their relative paths and contents. Leave other files in shared folders intact.
+>
+> **3. Register the Codex hook**
+> - Register this for `game-dev-rta-club/agentic-stack` even if Claude Code is handling the request or the files already match.
+> - Review `hooks/agentic-stack/codex-session-start.rb` and `hooks/agentic-stack/setup.rb`. Verify both against the linked commit before running anything from this folder.
+> - From the bot root run `ruby hooks/agentic-stack/setup.rb`. Preserve other hooks. Do not change Claude Code settings or approve the project or hook for the user.
+> - Verify that the agentic-stack SessionStart command appears exactly once in `.codex/hooks.json` for new sessions. If blocked, explain what remains.
+> - The bot may link `.agents/skills` to `skills/`. Check the link target before reporting missing skills.
+>
+> **Report**
+> - Report file installation, Codex registration and approval separately. If approval is pending or unknown, explain how to check project trust and `/hooks` in Codex.
+> - Please share the result in this chat.
 
 The receiving bot or agent needs Node.js, `npx` and access to each source to run the [skills CLI](https://github.com/vercel-labs/skills). It stages the exact revision in an empty directory, checks files and modes, then applies the requested files to the bot’s shared `skills/` or both project directories. It merges only verified entries into the root `skills-lock.json`. Extra folders are copied separately.
 

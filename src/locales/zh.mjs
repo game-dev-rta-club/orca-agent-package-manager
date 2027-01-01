@@ -148,6 +148,7 @@ export default /** @type {const} */ ({
   skills: '技能',
   installSkills: '作为技能安装',
   copyFolder: '原样复制',
+  registerCodexHook: '复制并在 Codex 中注册',
   addFolder: '添加文件夹',
   folderFor: '从 {name} 添加文件夹',
   removeFolder: '停止复制 {name} 中的 {folder}/',

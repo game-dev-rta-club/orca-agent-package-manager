@@ -150,6 +150,7 @@ export default /** @type {const} */ ({
   skills: 'Compétences',
   installSkills: 'Installer comme compétences',
   copyFolder: 'Copier tel quel',
+  registerCodexHook: 'Copier et enregistrer dans Codex',
   addFolder: 'Ajouter un dossier',
   folderFor: 'Ajouter un dossier de {name}',
   removeFolder: 'Ne plus copier {folder}/ de {name}',
