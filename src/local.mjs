@@ -1,4 +1,4 @@
-import { skillNames, fingerprint, reference, readReference } from './references.mjs'
+import { skillNames, fingerprint, reference, readReference, managed } from './references.mjs'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { lstat, realpath, mkdir, readdir, readFile, rename, rm, writeFile, chmod } from 'node:fs/promises'
@@ -76,9 +76,33 @@ async function filesAt(base, name) {
   return result
 }
 
+// Only read the selected paths. Never follow an intermediate symlink or
+// recursively claim a shared directory such as instructions/.
+async function inspectCopies(root, copies, actual) {
+  const checked = new Map()
+  for (const [path] of copies ?? []) {
+    const parts = path.split('/')
+    let parent = root
+    for (const part of parts.slice(0, -1)) {
+      parent = join(parent, part)
+      if (!checked.has(parent)) checked.set(parent, await directory(parent, true))
+      if (!checked.get(parent)) break
+    }
+    if (!checked.get(parent)) continue
+    const file = join(root, path)
+    const info = await stat(file)
+    if (!info) continue
+    if (!info.isFile() || (await realpath(file)).normalize('NFC') !== file.normalize('NFC'))
+      throw Error('同名のファイルや外部リンクがあります。' + path)
+    const mode = info.mode & 0o111 ? '100755' : '100644'
+    actual.set(path, fingerprint([{ path, sha: blobId(await regular(file)), mode }]))
+  }
+}
+
 // Old queued requests still use the original on-disk lock and may only apply
 // against that exact baseline. New notifications only inspect the files.
 export function inspectLocal(bot, pkg, transaction = false) {
+  if (pkg.copies?.length) throw Error('コピーするフォルダを確認してください。')
   return scan(bot, pkg.name, reference(pkg), transaction)
 }
 export async function inspectInstalled(bot, pkg, storage, save = true) {
@@ -112,7 +136,7 @@ async function scan(bot, sourceName, wanted, transaction, records) {
       '処理中または中断された更新があります。.orca-agent-package-manager/pending を確認してください。',
     )
   const disk = metadata && (await stat(file)) ? reference(readLock(await regular(file), sourceName)) : null
-  const current = new Map(wanted.skills)
+  const current = new Map(managed(wanted))
   const history = records?.[sourceName]
   let old = readReference(history?.installed) ?? disk
   const recent = (history?.recent ?? []).map(readReference)
@@ -126,11 +150,17 @@ async function scan(bot, sourceName, wanted, transaction, records) {
     for (const name of skills) occupied.add(name.toLowerCase())
   }
   for (const [source, info] of Object.entries(records ?? {})) {
-    if (source !== sourceName && info.installed)
+    if (source !== sourceName && info.installed) {
       otherPackage(
         source,
         info.installed.skills.map(([name]) => name),
       )
+      if (wanted.copies && info.installed.copies) {
+        const claimed = new Set(info.installed.copies.map(([path]) => path.normalize('NFC').toLowerCase()))
+        if (wanted.copies.some(([path]) => claimed.has(path.normalize('NFC').toLowerCase())))
+          throw Error('コピー先が別のパッケージと重複しています。')
+      }
+    }
   }
   if (metadata) {
     for (const name of await readdir(dirname(file))) {
@@ -174,24 +204,33 @@ async function scan(bot, sourceName, wanted, transaction, records) {
     return { state: 'linked', from: wanted.head, names, present: [...actual.keys()] }
   }
 
-  const exact = (ref) =>
-    ref && actual.size === ref.skills.length && ref.skills.every(([name, hash]) => actual.get(name) === hash)
-  const inventory = { actual, linked, occupied }
+  await inspectCopies(bot.dir, wanted.copies, actual)
+  const exact = (ref) => {
+    if (!ref) return false
+    const expected = managed(ref)
+    return actual.size === expected.length && expected.every(([name, hash]) => actual.get(name) === hash)
+  }
+  const inventory = {
+    actual,
+    linked,
+    occupied,
+    ...(wanted.copies && { copyPaths: wanted.copies.map(([path]) => path) }),
+  }
   // A request is never proof of installation. Even when a previous release
   // was requested just before HEAD moved, only accept a complete file match.
   if (records && exact(wanted)) {
-    const state = linked.length === actual.size ? 'linked' : 'current'
+    const state = linked.length === wanted.skills.length ? 'linked' : 'current'
     return { state, from: wanted.head, inventory, record: { installed: wanted } }
   }
   const matched = recent.find(exact)
   if (matched) old = matched
   else if (exact(disk) || (disk?.version === wanted.version && !exact(old))) old = disk
-  const expected = old ? new Map(old.skills) : current
+  const expected = old ? new Map(managed(old)) : current
   const changedLink = linked.some((name) => actual.get(name) !== current.get(name))
   for (const [name, hash] of actual) {
     // A different linked version can be installed as a bot-local copy
     // without writing to the shared directory. Keep protecting local edits.
-    if (linked.includes(name) || (linked.length && hash === current.get(name))) continue
+    if (linked.includes(name) || ((linked.length || wanted.copies) && hash === current.get(name))) continue
     if (hash !== expected.get(name)) throw Error(name + ' に独自の変更があります。上書きしません。')
   }
   const from = old?.head ?? null

@@ -77,6 +77,14 @@ Orca の一覧から導入したプラグイン本体は、Orca の設定に従�
 
 プロジェクトは Orca の ID と GitHub の接続先を組み合わせて記録します。表示名を変えても選択は残ります。接続先が変わった場合は確認を止めます。新しい接続先にも導入するには、以前の選択を外してから選び直してください。同じリポジトリにつながる複数のプロジェクトでは、依頼先は開いている端末のプロジェクトに絞り、PR と依頼済みの記録は共有します。
 
+## スキルと一緒にフォルダをコピーする
+
+設定でパッケージを開き、**インストール対象 → フォルダを追加** から配布元の直下にあるフォルダを選びます。初期状態ではスキルだけを扱います。追加すると、選んだフォルダのファイルも同じパッケージの更新判定と依頼に含まれます。設定を変えただけで依頼が送られることはありません。
+
+たとえば `instructions` を選ぶと、配布元の `instructions/example/AGENTS.md` を、bot またはプロジェクトのルートから同じ相対パスに 1 回コピーするよう依頼します。ルートの `AGENTS.md` への追記や、自動読み込みの設定は行いません。スキルの配置先はこれまでと同じです。
+
+フォルダを対象から外しても、コピー済みのファイルは残ります。設定は端末ごとに保存されます。別端末の bot も確認する場合は、両方の端末で同じフォルダを選んでください。
+
 ## スキルを削除する・更新前に戻す
 
 配布元を外すと確認が止まります。導入済みのファイルと送信済みの依頼は残ります。作業中の依頼がないか確認し、元のチャットや PR の配布元リンクを使って対象を絞ります。
@@ -148,10 +156,17 @@ bot への依頼はオーナー本人のメッセージとして、その bot �
 > **Request**
 >
 > Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.
+> For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
+> Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
+> Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
 >
 > Please share the result in this chat.
 
-bot やプロジェクトの agent が取得方法を選びます。専用コマンドや照合データは送りません。
+導入先の bot または agent が、Node.js と `npx` を使って [Vercel の skills CLI](https://github.com/vercel-labs/skills) を実行します。プラグインの権限や自動チェックに npm は不要です。配布元が非公開の場合は、実行する端末にも読み取り権限が必要です。
+
+指定した版をパッケージごとに別の一時フォルダへ入れ、内容と実行権限を確認します。bot は共有の `skills/` を使い、プロジェクトは両方の配置先に反映します。反映できたスキルの `skills-lock.json` の項目だけをルートのファイルにまとめます。別の配布元と衝突したときは作業を止めます。追加フォルダは従来どおりコピーだけです。
+
+更新の検出には引き続き配布元の既定ブランチと実ファイルを使います。`skills-lock.json` だけがない既存の導入先に、再インストールの通知は出ません。スキルの削除や取り消しでは、対応するロックファイルの項目も見直してください。
 
 確定時に、見送りも含めて配布元・宛先・版・作業の種類を照合します。古い選択や、依頼するパッケージ間で同名のスキルがある場合は、保存も送信も行いません。照合が通ると、見送りと依頼の受付記録を一度に保存します。送信結果が不明な場合も見送りは残り、自動では再送しません。
 

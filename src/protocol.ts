@@ -47,6 +47,9 @@ export type Project = {
 }
 export type Source = {
   name: string
+  folders?: string[]
+  available?: string[]
+  directory?: string | null
   head: string
   version?: string
   time: number
@@ -89,6 +92,7 @@ export type Selection = {
 export type Change = Selection & {
   action:
     | 'add'
+    | 'folder'
     | 'remove'
     | 'github'
     | 'selectProject'
@@ -108,6 +112,7 @@ export type Change = Selection & {
     | 'toggle'
     | 'default'
   target?: string
+  folder?: string
   projectId?: string
   declined?: boolean
   bot?: string

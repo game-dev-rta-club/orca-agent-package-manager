@@ -519,3 +519,21 @@ test('ローカル版とGitHub版のどちらでも、そのMacで動くパッ�
     assert.deepEqual(calls, plugins.length === 1 ? ['list', 'open'] : ['list'])
   }
 })
+
+test('追加フォルダは設定から変更し、再起動しても依頼は行わない', async (t) => {
+  const f = await rig(t)
+  f.repo.change(2, { 'skills/example/SKILL.md': 'v2', 'instructions/sample/AGENTS.md': 'copy' })
+  const settingsCtx = { ...ctx, panel: { surface: 'panel', contributionId: 'settings' } }
+  const before = await f.read()
+  assert.deepEqual(before.sources[0].available, ['instructions'])
+  const result = await f.handlers['packages.act'](
+    { source: src, action: 'folder', folder: 'instructions', value: true, revision: before.revision },
+    settingsCtx,
+  )
+  assert.equal(result.error, undefined)
+  assert.deepEqual(result.data.sources[0].folders, ['instructions'])
+  assert.notEqual(result.data.sources[0].version, before.sources[0].version)
+  await f.restart()
+  assert.deepEqual((await f.read()).sources[0].folders, ['instructions'])
+  assert.deepEqual(f.sent, [])
+})

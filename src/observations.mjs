@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { reference } from './references.mjs'
+import { reference, managed as managedEntries } from './references.mjs'
 
 // Orca doesn't expose another installation's files. Compare the most recent
 // local scan in this plugin's diagnostic buffer via an existing Orca pairing.
@@ -15,7 +15,10 @@ const states = ['install', 'partial', 'update', 'current', 'linked', 'repair', '
 const withLinks = ['links-partial', 'links-update', 'links-repair', 'copy-update']
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
 const key = (id, pkg, state) => digest(id, pkg.name, pkg.version, state)
-const scopeFor = (id, pkg) => digest('inventory', id, pkg.name)
+// An unchecked path is not proof of a missing file. Only reuse a report
+// when the host actually checked the same additional paths as the viewer.
+const scopeFor = (id, pkg, paths = pkg.copies?.map((f) => f.path)) =>
+  paths?.length ? digest('inventory', id, pkg.name, paths) : digest('inventory', id, pkg.name)
 const contents = (scope, skills) =>
   digest(
     scope,
@@ -54,7 +57,7 @@ export function scanTokens(id, pkg, local) {
 }
 
 export function inventoryToken(id, pkg, local) {
-  const scope = scopeFor(id, pkg)
+  const scope = scopeFor(id, pkg, local.inventory.copyPaths)
   const { actual, occupied, linked } = local.inventory
   const block = (values) => values.sort().join('')
   const body = [
@@ -83,14 +86,15 @@ function compareFiles(tokens, id, pkg, checkedAt) {
   const occupied = set(reserved)
   const known = set(managed)
   const links = set(symlinks)
-  const wanted = reference(pkg).skills
+  const ref = reference(pkg)
+  const wanted = managedEntries(ref)
   // A newly introduced skill may collide with a different package or a
   // user-owned directory. Only the host can check those files safely.
   for (const [name] of wanted) {
     if (occupied.has(occupiedName(scope, name)) && !known.has(installedName(scope, name))) return
   }
   if (files === contents(scope, wanted)) {
-    const state = links.size === wanted.length ? 'linked' : 'current'
+    const state = links.size === ref.skills.length ? 'linked' : 'current'
     return { state, proof: key(id, pkg, state), checkedAt }
   }
   if (files === contents(scope, [])) return { state: 'install', proof: key(id, pkg, 'install'), checkedAt }

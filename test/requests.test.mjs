@@ -32,6 +32,12 @@ function plainRequest(text, project = false) {
   const [target, packages, task, goal, result, ...extra] = text.split('\n\n')
   assert.deepEqual(extra, [])
   assert.deepEqual([target, task], ['**Packages**', '**Request**'])
+  const command = "`npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore`"
+  assert.equal(goal.split(command).length, 2)
+  assert.match(goal, /fresh temporary directory.*first URL on that package’s line/)
+  assert.match(goal, /linked commit.*file modes.*preserve unrelated files.*stop on conflicts/)
+  assert.ok(goal.includes('`skills-lock.json` at the ' + (project ? 'project' : 'bot') + ' root.'))
+  assert.doesNotMatch(goal, /--global|skills update|skills check/)
   const lines = packages.split('\n')
   assert.ok(lines.length > 0 && lines.every((line) => /^- (?:(?:Update|New) )?\[/.test(line)))
   if (project) {

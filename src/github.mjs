@@ -114,7 +114,15 @@ export function safePath(file) {
 }
 
 const skillName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/
-export function checkFiles(files) {
+// These directory names also appear in Markdown links and installation requests.
+// Only expose actual, non-hidden top-level folders outside the skill layout.
+export const copyFolder = (name) =>
+  typeof name === 'string' &&
+  /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]{0,199}$/u.test(name) &&
+  !/[ .]$/.test(name) &&
+  name.toLowerCase() !== 'skills'
+
+export function checkFiles(files, copies = false) {
   if (!Array.isArray(files) || !files.length || files.length > 500)
     throw Error('パッケージのファイル数が範囲外です。')
   const seen = new Set()
@@ -122,7 +130,7 @@ export function checkFiles(files) {
     const name = safePath(f.path).normalize('NFC').toLowerCase()
     if (
       !f.path.includes('/') ||
-      !skillName.test(f.path.split('/')[0]) ||
+      !(copies ? copyFolder(f.path.split('/')[0]) : skillName.test(f.path.split('/')[0])) ||
       seen.has(name) ||
       !/^[0-9a-f]{40}$/.test(f.sha) ||
       !['100644', '100755'].includes(f.mode)
@@ -132,7 +140,8 @@ export function checkFiles(files) {
   }
   for (const f of files) {
     const parts = f.path.split('/')
-    if (!files.some((d) => d.path === parts[0] + '/SKILL.md')) throw Error('SKILL.md が見つかりません。')
+    if (!copies && !files.some((d) => d.path === parts[0] + '/SKILL.md'))
+      throw Error('SKILL.md が見つかりません。')
     while (parts.length > 1) {
       parts.pop()
       if (seen.has(parts.join('/').normalize('NFC').toLowerCase()))
@@ -142,9 +151,14 @@ export function checkFiles(files) {
   return files
 }
 
-export async function sourceInfo(api, name, previous) {
+export async function sourceInfo(api, name, previous, selected = []) {
   name = repoName(name)
-  if (previous?.name !== name) previous = undefined
+  if (!Array.isArray(selected) || !selected.every(copyFolder) || new Set(selected).size !== selected.length)
+    throw Error('コピーするフォルダを確認してください。')
+  const folders = [...selected].sort()
+  // The same commit/ETag can represent a different package after editing Settings.
+  if (previous?.name !== name || JSON.stringify(previous.folders ?? []) !== JSON.stringify(folders))
+    previous = undefined
   const path = 'repos/' + name
   const result = api.sourceHead
     ? await api.sourceHead(path, previous?.etag)
@@ -170,11 +184,20 @@ export async function sourceInfo(api, name, previous) {
     roots = [{ from: '', to: name.split('/')[1] }]
   if (!roots.length) throw Error('skills/<名前>/SKILL.md が見つかりません。')
   const files = []
+  const copies = []
+  const available = new Set()
+  const selectedFolders = new Set(folders)
   let size = 0
   for (const e of entries) {
     if (e.type === 'tree') continue
     const root = roots.find((r) => e.path.startsWith(r.from))
-    if (!root) continue
+    if (!root) {
+      if (!e.path.includes('/')) continue
+      const folder = e.path.split('/')[0]
+      if (!copyFolder(folder)) continue
+      available.add(folder)
+      if (!selectedFolders.has(folder)) continue
+    }
     if (
       e.type !== 'blob' ||
       !Number.isInteger(e.size) ||
@@ -182,11 +205,30 @@ export async function sourceInfo(api, name, previous) {
       (size += e.size) > 10 * 1024 * 1024
     )
       throw Error('サイズ上限を超えるファイル、またはサブモジュールがあります。')
-    files.push({ path: root.to + '/' + e.path.slice(root.from.length), sha: e.sha, mode: e.mode })
+    if (root) files.push({ path: root.to + '/' + e.path.slice(root.from.length), sha: e.sha, mode: e.mode })
+    else copies.push({ path: e.path, sha: e.sha, mode: e.mode })
   }
+  if (folders.some((f) => !available.has(f))) throw Error('コピーするフォルダを確認してください。')
+  if (files.length + copies.length > 500) throw Error('パッケージのファイル数が範囲外です。')
   checkFiles(files)
-  files.sort((a, b) => (a.path < b.path ? -1 : 1))
-  return { name, head, date, directory, files, version: digest('sha256', JSON.stringify(files)), etag }
+  if (copies.length) checkFiles(copies, true)
+  const byPath = (a, b) => (a.path < b.path ? -1 : 1)
+  files.sort(byPath)
+  copies.sort(byPath)
+  // Preserve existing skips, receipts and peer reports when nothing extra was chosen.
+  const skillVersion = digest('sha256', JSON.stringify(files))
+  const version = copies.length ? digest('sha256', JSON.stringify({ files, copies })) : skillVersion
+  return {
+    name,
+    head,
+    date,
+    directory,
+    files,
+    version,
+    etag,
+    available: [...available].sort(),
+    ...(copies.length && { folders, copies, skillVersion }),
+  }
 }
 
 export async function download(api, pkg, file) {
