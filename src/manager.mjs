@@ -248,15 +248,16 @@ export function manager(
     record &&
     !record.loading &&
     record.version === version &&
-    clock() - record.time <= (record.error ? 60000 : 900000)
+    clock() - record.time < (record.error ? 60000 : 900000)
   async function cached(id, fn, force, version) {
     let record = cache.get(id)
     if (force || !fresh(record, version)) {
       // Invalidating a key during an in-flight check must also discard its eventual result.
+      const previous = record?.value
       record = { loading: true, version }
       cache.set(id, record)
       try {
-        record.value = await fn()
+        record.value = await fn(previous)
       } catch (error) {
         record.error = error
       }
@@ -291,21 +292,23 @@ export function manager(
   async function liveProject(id, target) {
     return resolveProject(await discover([], pairedHost(id)), id, target)
   }
-  const source = (name, force) => cached(name, () => sourceInfo(api, name), force)
+  // A successful source check supplies the validator for the next check.
+  // Keep the short error backoff unless the user explicitly retries.
+  const source = (name, { force = false, check = true } = {}) =>
+    cached(name, (previous) => sourceInfo(api, name, previous), force || (check && !cache.get(name)?.error))
   let lastReport = 0,
     lastRevision = -1
   // A paired Mac can open these bots even if it has no bots of its own.
   const hasPeers = () => roster?.hasPeers ?? !!roster?.paired.length
-  // The one-minute report can fall between expiry of the 15-minute source
-  // cache and the next five-minute panel scan. Refresh through the same cache
-  // before reading local files. Never advertise a stale version after failure.
-  async function reportLocal(c, bots, force = false) {
+  // A panel scan already checked the sources. Standalone reports must also
+  // notice a new version while another Mac is viewing one of our bots.
+  async function reportLocal(c, bots, force = false, packages) {
     if (!report || !hasPeers()) return
     if (!force && lastRevision === c.revision && clock() - lastReport < 30000) return
     const tokens = []
     for (const s of c.sources) {
       if (!s.all) continue
-      const pkg = await source(s.name).catch(() => null)
+      const pkg = packages ? packages.get(s.name) : await source(s.name).catch(() => null)
       if (!pkg) continue
       for (const bot of bots) {
         if (bot.paired || !enabled(s, bot.id) || !roster.localIds.includes(bot.id)) continue
@@ -360,7 +363,12 @@ export function manager(
       pkg.version,
     )
   }
-  async function snapshot(force = false, resolveScope = null, defer, refreshRoster = force) {
+  async function snapshot(
+    force = false,
+    resolveScope = null,
+    defer,
+    { refreshRoster = force, checkSources = true } = {},
+  ) {
     const c = await config()
     // Invalidate the last paired scan once, then stop polling an empty source list.
     if (!c.sources.length && roster) {
@@ -372,6 +380,7 @@ export function manager(
       : { bots: [], warnings: [], labels: [] }
     const botLabels = await savedBotLabels(storage, c.sources, labels, unreachableHosts)
     const packages = new Map()
+    let reportChanged = false
     const rows = [],
       sources = []
     const scope = typeof resolveScope === 'function' ? await resolveScope(bots, c.sources) : null
@@ -417,12 +426,15 @@ export function manager(
       let pkg
       if (s.all || s.github)
         try {
-          pkg = await source(s.name, force)
+          const prior = cache.get(s.name)?.value
+          pkg = await source(s.name, { force, check: checkSources })
+          if (s.all && prior?.version !== pkg.version) reportChanged = true
           packages.set(s.name, pkg)
           row.version = pkg.version
           row.head = pkg.head
           row.time = cache.get(s.name).time
         } catch (e) {
+          if (s.all) reportChanged = true
           row.error = errorText(e)
         }
       for (const bot of bots) {
@@ -473,7 +485,7 @@ export function manager(
         }
       }
     }
-    await reportLocal(c, bots, force)
+    await reportLocal(c, bots, force || reportChanged, packages)
     function checksFor(sources) {
       const checks = []
       for (const s of sources) {
@@ -642,7 +654,7 @@ export function manager(
     const peer = forBot && (await readPeer(dest.id))
     // Nothing is saved or sent until the entire visible selection passes.
     const verified = await mapLimited(sources, 3, async ({ s, item }) => {
-      const pkg = await source(s.name, !skip)
+      const pkg = await source(s.name, { force: !skip, check: !skip })
       if (pkg.version !== item.version || (item.to && item.to !== pkg.head))
         throw Error(s.name + ' に新しい版が届きました。内容を再確認してください。')
       const data = { source: s.name, head: pkg.head, version: pkg.version }
@@ -748,7 +760,7 @@ export function manager(
     let note = '保存しました。'
     if (action === 'add') {
       if (s) throw Error('登録済みです。')
-      await source(name, true)
+      await source(name, { force: true })
       c.sources.push(newSource(name))
       note = name + ' を登録しました。'
     } else if (action === 'remove') {

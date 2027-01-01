@@ -39,6 +39,10 @@ Orca will show the publisher, version and requested permissions. Check that the 
 
 🔴 marks repositories ready to install or update. A repository with no installed skills offers **Install**. Once it has installed content, changes such as newly added skills appear as one **Update** for the repository.
 
+The plugin checks GitHub when you switch workspaces, open a new terminal in the workspace or open **Packages**. It sends the last ETag for each source so an unchanged repository needs no new file listing. The panel also refreshes every five minutes. Orca may not report a switch between existing chat tabs in the same workspace. Use the refresh button to check immediately.
+
+For paired bots, the Mac hosting the bot also checks the source about once a minute. Until both Macs see the same package, the panel may briefly show **Not checked**. It retries automatically.
+
 **Skip** on a new package turns off further notices for that destination. On an update, it only skips that version. Open **Installation status** to resume notices or undo a skip.
 
 Open **Settings → Packages (repositories)**, then expand **Configured chats** under a package. The robot and folder icons identify bots and projects. Select an icon for details or **−** to clear just that choice. Make new choices in the notifications panel. Removing a source leaves installed files in place.

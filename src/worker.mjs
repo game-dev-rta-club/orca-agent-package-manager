@@ -103,7 +103,7 @@ export function start(orca, options = {}) {
     const context = await orca.host.call('workspace.readContext', {})
     return context?.workspaceId || ''
   }
-  async function scan(force = false, refreshRoster = false) {
+  async function scan({ force = false, settings = false, checkSources = !settings } = {}) {
     if (force || !epoch) {
       const before = epoch
       const active = await readActive().catch(() => '')
@@ -122,7 +122,7 @@ export function start(orca, options = {}) {
       (fn) => {
         complete = fn
       },
-      refreshRoster || force || latest?.scope.kind === 'loading',
+      { refreshRoster: settings || force || latest?.scope.kind === 'loading', checkSources },
     )
     if (!current()) {
       if (stopped) return
@@ -182,7 +182,7 @@ export function start(orca, options = {}) {
     return run(async () => {
       // Reopening Settings should reflect a deletion immediately, without
       // invalidating the package and project caches on GitHub.
-      const snapshot = await scan(input?.refresh === true, settings)
+      const snapshot = await scan({ force: input?.refresh === true, settings })
       return target ? { ...snapshot, settingsTarget: target } : snapshot
     })
   })
@@ -216,7 +216,7 @@ export function start(orca, options = {}) {
       } catch (e) {
         error = errorText(e)
       }
-      return { data: await scan(), ...(error ? { error } : { note }) }
+      return { data: await scan({ checkSources: false }), ...(error ? { error } : { note }) }
     })
   })
   orca.commands.register('packages.open', async () => {
@@ -224,14 +224,19 @@ export function start(orca, options = {}) {
   })
   orca.commands.register('packages.refresh', () =>
     run(async () => {
-      const data = await scan(true)
+      const data = await scan({ force: true })
       return data.checking ? 'Checking GitHub projects…' : 'Package check complete.'
     }),
   )
+  let terminals = new Set()
   orca.events.on('workspace.changed', ({ context }) => {
     if (stopped) return
     const id = context?.workspaceId || ''
-    if (id === workspaceId) return
+    // Orca also emits this event on terminal renames and closes.
+    const ids = (context?.terminals || []).map((t) => t.id)
+    const opened = ids.some((key) => !terminals.has(key))
+    terminals = new Set(ids)
+    if (id === workspaceId && !opened) return
     switchTo(id)
     clearTimeout(debounce)
     debounce = setTimeout(background, 120)

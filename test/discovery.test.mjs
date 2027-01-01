@@ -142,7 +142,8 @@ test('配布元ごとのbot除外とプロジェクト選択、停止と復帰�
   assert.equal(restored.projects.length, 2)
   await f.act('remove')
   const final = await refreshed.snapshot()
-  assert.deepEqual(final.sources, [restored.sources[1]])
+  assert.ok(final.sources[0].time >= restored.sources[1].time)
+  assert.deepEqual(final.sources, [{ ...restored.sources[1], time: final.sources[0].time }])
   assert.deepEqual(
     final.projects.map((p) => p.source),
     [second],

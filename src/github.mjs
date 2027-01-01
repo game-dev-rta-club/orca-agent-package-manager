@@ -49,14 +49,33 @@ export function cli(bin, args, { input, token, signal } = {}) {
   })
 }
 
-export function gitHub({ token, signal } = {}) {
+export function gitHub({ token, signal, run = cli } = {}) {
   const gh = ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh'].find((f) => existsSync(f)) || 'gh'
-  return async (endpoint, data) => {
+  const api = async (endpoint, data) => {
     const args = ['api', '--hostname', 'github.com', endpoint]
     if (data) args.push('--method', 'POST', '--input', '-')
-    const json = await cli(gh, args, { token, signal, input: data && JSON.stringify(data) })
+    const json = await run(gh, args, { token, signal, input: data && JSON.stringify(data) })
     return JSON.parse(json)
   }
+  api.sourceHead = async (path, etag) => {
+    const args = ['api', '--hostname', 'github.com', path + '/commits/HEAD', '--include']
+    if (etag) args.push('-H', 'If-None-Match: ' + etag)
+    let response
+    try {
+      response = await run(gh, args, { token, signal })
+    } catch (error) {
+      // gh can report a conditional 304 as a non-zero exit.
+      if (etag && error.status === '304') return null
+      throw error
+    }
+    if (etag && /^HTTP\/\S+ 304\b/.test(response)) return null
+    const split = /\r?\n\r?\n/.exec(response)
+    if (!split || !/^HTTP\/\S+ 200\b/.test(response)) throw Error('GitHub の応答を確認できません。')
+    const headers = response.slice(0, split.index)
+    const tag = headers.match(/^etag:[ \t]*((?:W\/)?"[^"\r\n]*")\s*$/im)?.[1]
+    return { commit: JSON.parse(response.slice(split.index + split[0].length)), etag: tag }
+  }
+  return api
 }
 
 const digest = (algorithm, value) => createHash(algorithm).update(value).digest('hex')
@@ -66,6 +85,10 @@ export const blobId = (bytes) => digest('sha1', Buffer.concat([Buffer.from(`blob
 export async function tree(api, name, ref = 'HEAD') {
   const path = 'repos/' + repoName(name)
   const commit = await api(path + '/commits/' + encodeURIComponent(ref))
+  return commitTree(api, path, commit)
+}
+
+async function commitTree(api, path, commit) {
   const data = await api(path + '/git/trees/' + commit.commit.tree.sha + '?recursive=1')
   if (data.truncated) throw Error('ファイル一覧が長すぎるため変更を中止しました。')
   return {
@@ -119,9 +142,16 @@ export function checkFiles(files) {
   return files
 }
 
-export async function sourceInfo(api, name) {
+export async function sourceInfo(api, name, previous) {
   name = repoName(name)
-  const { head, date, entries } = await tree(api, name)
+  if (previous?.name !== name) previous = undefined
+  const path = 'repos/' + name
+  const result = api.sourceHead
+    ? await api.sourceHead(path, previous?.etag)
+    : { commit: await api(path + '/commits/HEAD') }
+  if (result === null && previous?.etag) return previous
+  const { commit, etag } = result
+  const { head, date, entries } = await commitTree(api, path, commit)
   const prefixes = ['skills/', '.agents/skills/', '.claude/skills/', '']
   let roots = []
   // Empty means top-level skill folders. Null means the repo itself is a skill.
@@ -156,7 +186,7 @@ export async function sourceInfo(api, name) {
   }
   checkFiles(files)
   files.sort((a, b) => (a.path < b.path ? -1 : 1))
-  return { name, head, date, directory, files, version: digest('sha256', JSON.stringify(files)) }
+  return { name, head, date, directory, files, version: digest('sha256', JSON.stringify(files)), etag }
 }
 
 export async function download(api, pkg, file) {

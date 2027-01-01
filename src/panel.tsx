@@ -33,6 +33,7 @@ export function setup(ctx: PanelContext) {
     plugin.on('packages.showNotifications', () => {
       resetNotices()
       screen.clearNotice()
+      void screen.load()
     }),
   )
   screen.setup(ctx)

@@ -97,9 +97,9 @@ async function rig(t, overrides = {}, open) {
     assert.deepEqual(repo.writes, [])
   })
   await instance.ready
-  const switchTo = (id) => {
+  const switchTo = (id, terminals = []) => {
     current.workspaceId = id
-    events['workspace.changed']({ context: id ? { workspaceId: id } : null })
+    events['workspace.changed']({ context: id ? { workspaceId: id, terminals } : null })
   }
   const read = async () => handlers['packages.read']({ refresh: true }, ctx)
   const view = () => posts.at(-1)
@@ -132,6 +132,36 @@ async function rig(t, overrides = {}, open) {
     },
   }
 }
+
+test('作業場所の切替、新しい端末、通知パネルの表示で直前の変更を検知する', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = await rig(t)
+  const afterDebounce = () => {
+    const updated = f.nextView()
+    t.mock.timers.tick(120)
+    return updated
+  }
+  const initial = f.view().sources[0].head
+  f.repo.change(2)
+  f.switchTo('folder:b')
+  const switched = await afterDebounce()
+  assert.equal(switched.rows[0].bot, 'b')
+  assert.notEqual(switched.sources[0].head, initial)
+  f.repo.change(3)
+  f.switchTo('folder:b', [{ id: 'new' }])
+  const opened = await afterDebounce()
+  assert.equal(opened.epoch, switched.epoch)
+  assert.notEqual(opened.sources[0].head, switched.sources[0].head)
+  f.repo.change(4)
+  f.switchTo('folder:b', [{ id: 'new', title: 'renamed' }])
+  t.mock.timers.tick(120)
+  const settings = { ...ctx, panel: { ...ctx.panel, contributionId: 'settings' } }
+  const saved = await f.handlers['packages.read']({ refresh: false }, settings)
+  assert.equal(saved.sources[0].head, opened.sources[0].head)
+  const panel = await f.handlers['packages.read']({ refresh: false }, ctx)
+  assert.notEqual(panel.sources[0].head, opened.sources[0].head)
+  assert.deepEqual(f.sent, [])
+})
 
 test('同名のbotも作業場所で特定する。切替直後の旧ボタン、選択なし、曖昧な対象では依頼しない', async (t) => {
   const f = await rig(t)

@@ -314,8 +314,8 @@ test('別端末での直接配置と更新を確認し、除外・最新版・�
         },
     },
   })
-  const view = async () => {
-    const data = await client.snapshot(true, async () => ({ kind: 'bot', id: paired.id }))
+  const view = async (force = true) => {
+    const data = await client.snapshot(force, async () => ({ kind: 'bot', id: paired.id }))
     return { ...data.rows[0], revision: data.revision }
   }
   const report = () => host.snapshot(true, async () => ({ kind: 'none' }))
@@ -336,9 +336,9 @@ test('別端末での直接配置と更新を確認し、除外・最新版・�
   assert.equal((await view()).state, 'current')
   await assert.rejects(client.act({ ...stale, action: 'requestBot' }), /状態/)
   a.remote.change(3)
-  assert.equal((await view()).state, 'remote')
-  await report()
-  const update = await view()
+  assert.equal((await view(false)).state, 'remote')
+  await host.refreshLocal()
+  const update = await view(false)
   assert.equal(update.state, 'update')
   await client.act({ ...update, action: 'skip' })
   assert.equal((await view()).state, 'skipped')
@@ -393,7 +393,7 @@ test('removing the last source clears the paired result and stops polling until 
   assert.equal(fromScan(reports)('bot-a', pkg)?.state, 'install')
 })
 
-test('5分ごとの表示更新の合間に配布元のキャッシュが切れても、毎分の照合が空にならない', async (t) => {
+test('別端末への報告は毎分配布元を確認し、画面も更新する回は同じ確認結果を使う', async (t) => {
   const a = await create(t)
   const reports = []
   const minute = 60000
@@ -419,30 +419,29 @@ test('5分ごとの表示更新の合間に配布元のキャッシュが切れ�
   const view = () => app.snapshot(false, async () => ({ kind: 'none' }))
   const pkg = await sourceInfo(a.remote.api, src)
   await view()
-  // The source was read just after the regular five-minute timer started.
-  now -= 500
   for (let i = 1; i <= 20; i++) {
     now += minute
     if (i % 5 === 0) await view()
-    await app.refreshLocal()
+    else await app.refreshLocal()
+    assert.equal(reports.at(-1).ts, now)
     const lookup = fromScan(reports, now)
     assert.equal(lookup('bot-a', pkg)?.state, 'install', 'minute ' + i)
     assert.equal(lookup('bot-b', pkg), undefined)
   }
-  assert.equal(reads, 2)
+  assert.equal(reads, 21)
   await a.apply()
-  now += 12 * minute
+  now += minute
   a.remote.change(2)
   await app.refreshLocal()
   const next = await sourceInfo(a.remote.api, src)
   assert.equal(fromScan(reports, now)('bot-a', pkg), undefined)
   assert.equal(fromScan(reports, now)('bot-a', next)?.state, 'update')
-  now += 16 * minute
+  now += minute
   offline = true
   await app.refreshLocal()
   assert.equal(fromScan(reports, now)('bot-a', next), undefined)
   offline = false
-  now += minute + 1
+  now += minute
   await app.refreshLocal()
   assert.equal(fromScan(reports, now)('bot-a', next)?.state, 'update')
   assert.deepEqual(a.remote.writes, [])
