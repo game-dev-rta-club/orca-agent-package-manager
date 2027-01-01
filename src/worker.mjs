@@ -33,6 +33,8 @@ export async function openPanel(panelId, run = cli) {
   if (!result.ok || result.result?.panelId !== panelId) throw Error('パネルを選択してください。')
 }
 
+const peerRetryDelays = [1000, 4000, 12000, 30000]
+
 export function start(orca, options = {}) {
   const app = manager(orca.storage, {
     listProjects: () => orca.host.call('project.list', {}),
@@ -46,6 +48,8 @@ export function start(orca, options = {}) {
     latest = null,
     timer,
     debounce,
+    peerRetry,
+    peerAttempt = 0,
     generation = 0,
     projectQueue = Promise.resolve(),
     chain = Promise.resolve()
@@ -84,6 +88,8 @@ export function start(orca, options = {}) {
     workspaceId = next
     epoch++
     generation++
+    clearTimeout(peerRetry)
+    peerAttempt = 0
     controller.abort()
     controller = new AbortController()
     if (latest) {
@@ -102,6 +108,27 @@ export function start(orca, options = {}) {
   async function readActive() {
     const context = await orca.host.call('workspace.readContext', {})
     return context?.workspaceId || ''
+  }
+  // A sleeping Mac, a restarting plugin or a missed CLI reply can leave a
+  // brief gap. Retry only the active view, then fall back to the minute tick.
+  function retryPeer(data, current) {
+    clearTimeout(peerRetry)
+    const missing = data.rows.filter((r) => r.bot === data.focused && r.state === 'remote')
+    const locating = data.scope?.kind === 'unavailable' && workspaceId.startsWith('folder:')
+    if (!missing.length && !locating) {
+      peerAttempt = 0
+      return
+    }
+    if (peerAttempt >= peerRetryDelays.length) return
+    if (peerAttempt < 2) for (const row of missing) row.checkingPeer = true
+    peerRetry = setTimeout(() => {
+      void run(() => {
+        if (!current()) return
+        peerAttempt++
+        return scan()
+      }).catch((e) => orca.log(errorText(e)))
+    }, peerRetryDelays[peerAttempt])
+    peerRetry.unref?.()
   }
   async function scan({ force = false, settings = false, checkSources = !settings } = {}) {
     if (force || !epoch) {
@@ -122,7 +149,10 @@ export function start(orca, options = {}) {
       (fn) => {
         complete = fn
       },
-      { refreshRoster: settings || force || latest?.scope.kind === 'loading', checkSources },
+      {
+        refreshRoster: settings || force || ['loading', 'unavailable'].includes(latest?.scope.kind),
+        checkSources,
+      },
     )
     if (!current()) {
       if (stopped) return
@@ -136,6 +166,8 @@ export function start(orca, options = {}) {
         })
       return latest
     }
+    if (force) peerAttempt = 0
+    retryPeer(data, current)
     await publish(data)
     if (complete && current()) {
       // A slow response must never put a removed project back in the panel.
@@ -260,6 +292,7 @@ export function start(orca, options = {}) {
       controller.abort()
       clearInterval(timer)
       clearTimeout(debounce)
+      clearTimeout(peerRetry)
     },
   }
 }

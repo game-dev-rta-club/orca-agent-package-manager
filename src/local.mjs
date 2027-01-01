@@ -9,7 +9,7 @@ const stat = (file) =>
   lstat(file).catch((e) => {
     if (e.code !== 'ENOENT') throw e
   })
-const lockPath = (bot, pkg) => join(bot.dir, '.orca-agent-package-manager', keyFor(pkg.name) + '.json')
+const lockPath = (bot, source) => join(bot.dir, '.orca-agent-package-manager', keyFor(source) + '.json')
 async function directory(path, optional = false) {
   const s = await stat(path)
   if (!s && optional) return false
@@ -79,53 +79,72 @@ async function filesAt(base, name) {
 // Old queued requests still use the original on-disk lock and may only apply
 // against that exact baseline. New notifications only inspect the files.
 export function inspectLocal(bot, pkg, transaction = false) {
-  return scan(bot, pkg, transaction)
+  return scan(bot, pkg.name, reference(pkg), transaction)
 }
 export async function inspectInstalled(bot, pkg, storage, save = true) {
   const key = 'packages.skills.v1.' + bot.id
   const records = (await storage.get(key)) ?? {}
   const prior = records[pkg.name]
-  const result = await scan(bot, pkg, false, records)
+  const result = await scan(bot, pkg.name, reference(pkg), false, records)
   if (save && result.record && JSON.stringify(result.record) !== JSON.stringify(prior))
     await storage.set(key, { ...records, [pkg.name]: result.record })
   const { record, ...status } = result
   return status
 }
 
-async function scan(bot, pkg, transaction, records) {
+// A failed upstream check on the host need not block a paired Mac with a
+// fresh source. Use history only to identify files to read again, never as
+// evidence of what is still installed. Do not advance the saved reference.
+export async function inspectRecorded(bot, source, storage) {
+  const records = await storage.get('packages.skills.v1.' + bot.id)
+  const history = records?.[source]
+  const known = readReference(history?.installed ?? history?.recent?.[0])
+  if (known) return scan(bot, source, known, false, records)
+}
+
+async function scan(bot, sourceName, wanted, transaction, records) {
   if ((await identity(bot.dir)).id !== bot.id) throw Error('botが変更されました。')
   const base = join(bot.dir, 'skills'),
-    file = lockPath(bot, pkg)
+    file = lockPath(bot, sourceName)
   const metadata = await directory(dirname(file), true)
   if (metadata && !transaction && (await stat(join(dirname(file), 'pending'))))
     throw Error(
       '処理中または中断された更新があります。.orca-agent-package-manager/pending を確認してください。',
     )
-  const disk = metadata && (await stat(file)) ? reference(readLock(await regular(file), pkg.name)) : null
-  const wanted = reference(pkg)
+  const disk = metadata && (await stat(file)) ? reference(readLock(await regular(file), sourceName)) : null
   const current = new Map(wanted.skills)
-  const history = records?.[pkg.name]
+  const history = records?.[sourceName]
   let old = readReference(history?.installed) ?? disk
   const recent = (history?.recent ?? []).map(readReference)
   const names = [...new Set([...wanted.skills, ...(old?.skills ?? [])].map(([name]) => name))]
   const overlaps = (n) => names.some((x) => x.toLowerCase() === n.toLowerCase())
+  // Include claimed names even when the corresponding directory is missing.
+  // A newer source on a paired Mac may introduce one of these names.
+  const occupied = new Set()
+  function otherPackage(source, skills) {
+    if (skills.some(overlaps)) throw Error(source + ' が同じ名前のスキルを管理しています。')
+    for (const name of skills) occupied.add(name.toLowerCase())
+  }
   for (const [source, info] of Object.entries(records ?? {})) {
-    if (source !== pkg.name && info.installed?.skills.some(([name]) => overlaps(name)))
-      throw Error(source + ' が同じ名前のスキルを管理しています。')
+    if (source !== sourceName && info.installed)
+      otherPackage(
+        source,
+        info.installed.skills.map(([name]) => name),
+      )
   }
   if (metadata) {
     for (const name of await readdir(dirname(file))) {
       if (!/^[a-f0-9]{16}\.json$/.test(name) || join(dirname(file), name) === file) continue
       const raw = await regular(join(dirname(file), name))
       const other = readLock(raw, JSON.parse(raw).name)
-      if (skillNames(other.files).some(overlaps))
-        throw Error(other.name + ' が同じ名前のスキルを管理しています。')
+      otherPackage(other.name, skillNames(other.files))
     }
   }
   const actual = new Map(),
     linked = []
   if (await directory(base, true)) {
     const entries = await readdir(base)
+    for (const name of entries) occupied.add(name.toLowerCase())
     for (const name of names) {
       const path = join(base, name)
       if ((await stat(path))?.isSymbolicLink()) {
@@ -152,16 +171,17 @@ async function scan(bot, pkg, transaction, records) {
   if (!records && linked.length) {
     if (linked.length !== names.length)
       throw Error('一部が外部リンクです。リンク先と導入状況をご確認ください。')
-    return { state: 'linked', from: pkg.head, names, present: [...actual.keys()] }
+    return { state: 'linked', from: wanted.head, names, present: [...actual.keys()] }
   }
 
   const exact = (ref) =>
     ref && actual.size === ref.skills.length && ref.skills.every(([name, hash]) => actual.get(name) === hash)
+  const inventory = { actual, linked, occupied }
   // A request is never proof of installation. Even when a previous release
   // was requested just before HEAD moved, only accept a complete file match.
   if (records && exact(wanted)) {
-    const state = linked.length === names.length ? 'linked' : 'current'
-    return { state, from: wanted.head, record: { installed: wanted } }
+    const state = linked.length === actual.size ? 'linked' : 'current'
+    return { state, from: wanted.head, inventory, record: { installed: wanted } }
   }
   const matched = recent.find(exact)
   if (matched) old = matched
@@ -179,7 +199,7 @@ async function scan(bot, pkg, transaction, records) {
     // Only the legacy direct writer needs the original, file-level operations.
     const incomplete = actual.size < names.length
     let state
-    if (old && old.version !== pkg.version) state = 'update'
+    if (old && old.version !== wanted.version) state = 'update'
     else if (old) state = incomplete ? 'repair' : 'current'
     else state = incomplete ? 'install' : 'adopt'
     return { state, from, names, present: [...actual.keys()] }
@@ -187,9 +207,13 @@ async function scan(bot, pkg, transaction, records) {
   // Exact matches returned above. A repository with any installed content
   // gets one update offer, including when the release added new skills.
   const previous = recent.find((r) => r.version !== wanted.version && r.version !== old?.version)
+  // Only reuse a scan across source revisions when every installed file has
+  // a verified baseline. A partial, unowned copy needs the exact source check.
+  const verified = !actual.size || (old && [...actual].every(([name, hash]) => expected.get(name) === hash))
   return {
     state: actual.size ? 'update' : 'install',
     from,
+    ...(verified && { inventory }),
     ...(linked.length && { links: linked.map((name) => [name, actual.get(name)]), changedLink }),
     record: { installed: old, recent: previous ? [wanted, previous] : [wanted] },
   }
@@ -200,7 +224,7 @@ export async function applyLocal(api, bot, pkg, expected) {
   if (first.state !== expected || !['install', 'adopt', 'repair', 'update'].includes(first.state))
     throw Error('状態が変わりました。再確認してください。')
   const base = join(bot.dir, 'skills'),
-    file = lockPath(bot, pkg),
+    file = lockPath(bot, pkg.name),
     metadata = dirname(file)
   await mkdir(metadata, { recursive: true, mode: 0o700 })
   await directory(metadata)

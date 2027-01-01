@@ -712,6 +712,26 @@ test('別のパネルで見送ったとき、通知を消し、設定から再�
   await opened.finish()
 })
 
+test('短い再試行中は取得失敗や手動操作を出さず、更新を確認したら依頼を選べる', async () => {
+  const { view, calls, finish } = await show()
+  const row = { ...demo.rows[0], bot: 'paired:mac:bot' }
+  const state = { ...demo, scope: { kind: 'bot' as const, id: row.bot }, projects: [] }
+  await view.post('packages.changed', {
+    ...state,
+    rows: [{ ...row, state: 'remote', checkingPeer: true }],
+  })
+  assert.ok(view.find({ type: 'Spinner' }))
+  assert.equal(view.find({ text: '未確認' }), null)
+  assert.equal(view.find({ text: /取得できません/ }), null)
+  assert.equal(view.find({ text: '状態を再確認' }), null)
+  assert.equal(view.find({ type: 'Button', text: /依頼/ }), null)
+  await view.post('packages.changed', { ...state, rows: [{ ...row, state: 'update' }] })
+  assert.ok(view.find({ text: '更新あり' }))
+  assert.ok(view.find({ text: 'インストールをbotに依頼' }))
+  assert.equal(calls.length, 0)
+  await finish()
+})
+
 test('未確認なら状態だけを再取得し、判定後は該当する依頼だけを表示する', async () => {
   for (const state of ['install', 'update', 'current'] as const) {
     const row = { ...demo.rows[0], state: 'remote' as const, bot: 'paired:mac:bot' }

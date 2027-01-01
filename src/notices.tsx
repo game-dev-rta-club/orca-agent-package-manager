@@ -239,7 +239,7 @@ function botStatus(r: RowInfo): [string, Tone] {
     const key = commands[state && state !== 'setup' ? state : r.state]
     return receiptStatus(r.request, key ? t(key) : undefined)
   }
-  if (r.state === 'remote') return [status('remote'), 'neutral']
+  if (r.state === 'remote') return [r.checkingPeer ? t('checking') : status('remote'), 'neutral']
   if (r.state === 'conflict') return [t('statusCheck'), 'warning']
   if (r.state === 'current' || r.state === 'linked') return [status(r.state), 'success']
   return [status(r.state), r.state === 'update' ? 'accent' : 'warning']
@@ -354,6 +354,10 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
   const warning = r.links === 'copy' ? t('linkedCopy') : undefined
   if (r.request)
     return { card: sent(r.request, { ...destination, ...data }, ui, botStatus(r), menu, detail, warning) }
+  if (retry && r.checkingPeer)
+    return {
+      card: packageCard(source, ...botStatus(r), <Spinner label={t('checking')} labelHidden />),
+    }
   if (retry)
     return {
       card: packageCard(

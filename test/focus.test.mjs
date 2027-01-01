@@ -214,24 +214,35 @@ test('応答が遅れたリモートの結果で、切替後の通知や依頼�
 })
 
 test('別端末の記録がなければ配布元だけが変わっても更新と断定しない。依頼を保ち回答だけを消す', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   let verified = false
   const f = await rig(t, {
     observations: async () => (verified ? () => ({ state: 'update', proof: 'verified' }) : undefined),
   })
-  f.switchTo('folder:r')
+  const unavailable = async () => {
+    for (const wait of [1000, 4000]) {
+      const retry = f.nextView()
+      t.mock.timers.tick(wait)
+      await retry
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    assert.equal(f.view().rows[0].state, 'remote')
+    assert.equal(f.bars.at(-1).text, '🟠 Packages · Not checked')
+  }
+  f.current.workspaceId = 'folder:r'
   await f.read()
-  assert.equal(f.bars.at(-1).text, '🟠 Packages · Not checked')
+  await unavailable()
   assert.equal(f.view().sources[0].includedBots.length, 0)
   const v = f.view().rows[0].version
   f.repo.change(1)
   await f.restart()
   assert.equal(f.view().rows[0].version, v)
-  assert.equal(f.bars.at(-1).text, '🟠 Packages · Not checked')
+  await unavailable()
   assert.match((await f.request('skip')).error, /スキップ/)
   assert.equal(f.bars.at(-1).visible, true)
   f.repo.change(2)
   await f.read()
-  assert.equal(f.bars.at(-1).text, '🟠 Packages · Not checked')
+  await unavailable()
   assert.deepEqual(f.sent, [])
   assert.match((await f.request('requestBot')).error, /再確認/)
   assert.deepEqual(f.sent, [])
@@ -253,16 +264,16 @@ test('別端末の記録がなければ配布元だけが変わっても更新�
   assert.equal(f.bars.at(-1).visible, false)
   f.repo.change(3)
   await f.read()
-  assert.equal(f.bars.at(-1).text, '🟠 Packages · Not checked')
+  await unavailable()
   await f.request('toggle', { value: false })
   assert.equal(f.bars.at(-1).visible, false)
   await f.request('clearBot')
-  assert.equal(f.bars.at(-1).text, '🟠 Packages · Not checked')
+  await unavailable()
   assert.equal(f.sent.length, 1)
 })
 
-test('別端末での状態が取れれば次の1分で表示を戻す。依頼は送らず、以降は通常の5分間隔に戻る', async (t) => {
-  t.mock.timers.enable({ apis: ['setInterval'] })
+test('一時的な通信エラーは自動で再確認し、復帰後は通常の5分間隔に戻る', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   let checks = 0
   const f = await rig(t, {
     observations: async () => {
@@ -271,15 +282,73 @@ test('別端末での状態が取れれば次の1分で表示を戻す。依頼�
     },
   })
   f.current.workspaceId = 'folder:r'
-  assert.equal((await f.read()).rows[0].state, 'remote')
+  assert.equal((await f.read()).rows[0].checkingPeer, true)
+  assert.equal(f.bars.at(-1).visible, false)
   const recovered = f.nextView()
-  t.mock.timers.tick(60000)
+  t.mock.timers.tick(1000)
   assert.equal((await recovered).rows[0].state, 'install')
   assert.equal(checks, 2)
   const normal = f.nextView()
-  t.mock.timers.tick(4 * 60000)
+  t.mock.timers.tick(5 * 60000 - 1000)
   assert.equal((await normal).rows[0].state, 'install')
   assert.equal(checks, 3)
+  assert.deepEqual(f.sent, [])
+})
+
+test('別端末の一覧取得が一時的に失敗しても、再照合で今のbotだけを表示する', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let failed = false
+  const f = await rig(t, {
+    roster: async () => ({
+      localIds: ['a', 'b'],
+      paired: failed ? [] : [{ id: remoteId, name: 'Laptop', paired: true }],
+    }),
+    locate: async (id, host, bots) =>
+      bots.some((bot) => bot.id === remoteId) ? { kind: 'bot', id: remoteId } : null,
+    observations: async () => () => ({ state: 'update', proof: 'verified' }),
+  })
+  f.current.workspaceId = 'folder:r'
+  failed = true
+  assert.equal((await f.read()).scope.kind, 'unavailable')
+  assert.deepEqual(f.view().rows, [])
+  failed = false
+  const recovered = f.nextView()
+  t.mock.timers.tick(1000)
+  assert.equal((await recovered).rows[0].bot, remoteId)
+  assert.equal(f.view().rows[0].state, 'update')
+  assert.deepEqual(f.sent, [])
+})
+
+test('接続が戻らないときは再試行を間引き、作業場所の切替後は旧botを再確認しない', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let checks = 0
+  const f = await rig(t, {
+    observations: async () => {
+      checks++
+      return () => undefined
+    },
+  })
+  f.current.workspaceId = 'folder:r'
+  const next = async (ms) => {
+    const updated = f.nextView()
+    t.mock.timers.tick(ms)
+    return updated
+  }
+  await f.read()
+  for (const step of [1000, 4000, 12000, 30000]) {
+    const data = await next(step)
+    assert.equal(data.rows[0].state, 'remote')
+    assert.equal(!!data.rows[0].checkingPeer, step === 1000)
+  }
+  assert.equal(checks, 5)
+  await next(13000)
+  assert.equal(checks, 6)
+  await f.read()
+  f.switchTo('folder:b')
+  assert.equal((await next(120)).rows[0].bot, 'b')
+  t.mock.timers.tick(60000)
+  assert.equal(checks, 7)
+  assert.equal(f.view().rows[0].bot, 'b')
   assert.deepEqual(f.sent, [])
 })
 

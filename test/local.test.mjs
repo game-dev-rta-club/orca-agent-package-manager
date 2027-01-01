@@ -19,7 +19,8 @@ import { savedSettings, repository, src } from './fixture.mjs'
 import { manager } from '../src/manager.mjs'
 import { start } from '../src/worker.mjs'
 import { keyFor, repoName, sourceInfo } from '../src/github.mjs'
-import { fromScan } from '../src/observations.mjs'
+import { fromScan, scanLine, scanTokens } from '../src/observations.mjs'
+import { inspectInstalled } from '../src/local.mjs'
 import { brief } from '../src/requests.mjs'
 import { statusItem } from '../src/focus.mjs'
 
@@ -336,11 +337,13 @@ test('別端末での直接配置と更新を確認し、除外・最新版・�
   assert.equal((await view()).state, 'current')
   await assert.rejects(client.act({ ...stale, action: 'requestBot' }), /状態/)
   a.remote.change(3)
-  assert.equal((await view(false)).state, 'remote')
+  const early = await view(false)
+  assert.equal(early.state, 'update')
   await host.refreshLocal()
   const update = await view(false)
   assert.equal(update.state, 'update')
-  await client.act({ ...update, action: 'skip' })
+  assert.equal(early.proof, update.proof)
+  await client.act({ ...early, action: 'skip' })
   assert.equal((await view()).state, 'skipped')
   online = false
   assert.equal((await view()).state, 'skipped')
@@ -359,8 +362,128 @@ test('別端末での直接配置と更新を確認し、除外・最新版・�
   await assert.rejects(readFile(join(a.root, 'bot-a/.orca-agent-package-manager')), { code: 'ENOENT' })
   assert.equal((await view()).request, undefined)
   assert.equal((await view()).state, 'current')
+  // The recipient still reports the prior source. A freshly checked target
+  // and an unchanged inventory suffice even for the final pre-send check.
+  a.remote.change(4)
+  const beforeCatchUp = await view(false)
+  assert.equal(beforeCatchUp.state, 'update')
+  await client.act({ ...beforeCatchUp, action: 'requestBot' })
+  assert.equal(sent.length, 2)
+  assert.deepEqual(sent[1], { state: 'update', proof: beforeCatchUp.proof })
+  await host.refreshLocal()
+  assert.ok((await view()).request)
   assert.deepEqual(a.remote.writes, [])
 })
+test('配布元が先に更新された端末は実ファイルを基準に判定し、名前の競合は保留する', async (t) => {
+  const a = await create(t)
+  const bot = { id: 'bot-a', dir: join(a.root, 'bot-a') }
+  const ts = 1000000
+  const before = await sourceInfo(a.remote.api, src)
+  const host = async () => {
+    const record = await inspectInstalled(bot, before, a.storage)
+    const tokens = scanTokens(bot.id, before, record)
+    const line = scanLine(tokens)
+    assert.doesNotMatch(line, /bot-a|example|replacement|private-note|agentic-stack|\//)
+    return fromScan([{ line, ts, level: 'info' }], ts + 48000)
+  }
+  a.remote.change(2, { 'skills/replacement/SKILL.md': 'renamed' })
+  const next = await sourceInfo(a.remote.api, src)
+  const read = async () => (await host())(bot.id, next, ts + 48000)
+  assert.equal((await read()).state, 'install')
+  await copySkills({ ...a, remote: repository() })
+  const dir = join(bot.dir, 'skills')
+  await mkdir(join(dir, 'private-note'))
+  const early = await read()
+  assert.equal(early.state, 'update')
+  const verified = await inspectInstalled(bot, next, a.storage, false)
+  assert.equal(early.proof, scanTokens(bot.id, next, verified)[0])
+  await mkdir(join(dir, 'Replacement'))
+  assert.equal(await read(), undefined)
+  await rm(join(dir, 'Replacement'), { recursive: true })
+  const slot = 'packages.skills.v1.' + bot.id
+  const claims = await a.storage.get(slot)
+  await a.storage.set(slot, {
+    ...claims,
+    'another/source': { installed: { skills: [['replacement', 'x']] } },
+  })
+  assert.equal(await read(), undefined)
+  await a.storage.set(slot, claims)
+  await writeFile(a.file, 'edited on the host')
+  await assert.rejects(host(), /独自の変更/)
+  assert.deepEqual(a.remote.writes, [])
+})
+
+test('別版との照合には新しい配布元と完全な直近の記録の両方が必要', async (t) => {
+  const a = await create(t)
+  const bot = { id: 'bot-a', dir: join(a.root, 'bot-a') }
+  const first = await sourceInfo(a.remote.api, src)
+  await copySkills(a)
+  const [proof, files] = scanTokens(bot.id, first, await inspectInstalled(bot, first, a.storage))
+  a.remote.change(2)
+  const next = await sourceInfo(a.remote.api, src)
+  const ts = 900000
+  const entry = (...tokens) => ({ line: scanLine(tokens), ts, level: 'info' })
+  const valid = entry(proof, files)
+  const lookup = fromScan([valid], ts)
+  assert.equal(lookup(bot.id, first)?.state, 'current')
+  assert.equal(lookup(bot.id, next, ts)?.state, 'update')
+  assert.equal(lookup(bot.id, next), undefined)
+  assert.equal(lookup(bot.id, next, ts - 6000), undefined)
+  assert.equal(lookup(bot.id, next, ts + 100001), undefined)
+  assert.equal(lookup('bot-b', next, ts), undefined)
+  assert.equal(lookup(bot.id, { ...next, name: 'another/source' }, ts), undefined)
+  assert.equal(fromScan([valid], ts + 100001)(bot.id, next, ts), undefined)
+  assert.equal(fromScan([valid], ts - 5001)(bot.id, next, ts), undefined)
+  for (const latest of [
+    entry(),
+    entry(proof),
+    entry(files, files),
+    entry(files.slice(0, -4)),
+    entry(files + 'x'),
+  ]) {
+    assert.equal(fromScan([valid, latest], ts)(bot.id, next, ts), undefined)
+  }
+  // Older hosts can still confirm a target they know directly.
+  assert.equal(fromScan([entry(proof)], ts)(bot.id, first)?.state, 'current')
+  const oversized = entry('~' + 'a'.repeat(70000), proof, files)
+  assert.equal(oversized.line, valid.line)
+})
+
+test('bot一覧の一時エラーから画面を開かずに復帰し、停止したbotの報告を消す', async (t) => {
+  const a = await create(t)
+  let now = 200000
+  const reports = []
+  let localIds
+  let hasPeers = false
+  const app = manager(a.storage, {
+    root: a.root,
+    clock: () => now,
+    api: a.remote.api,
+    remote: {
+      roster: async () => {
+        if (!localIds) throw Error('offline')
+        return { localIds, paired: [], hasPeers }
+      },
+    },
+    report: (line) => reports.push({ line, ts: now, level: 'info' }),
+  })
+  const pkg = await sourceInfo(a.remote.api, src)
+  await app.snapshot(true)
+  assert.equal(reports.length, 0)
+  localIds = ['bot-a']
+  now += 60000
+  await app.refreshLocal()
+  assert.equal(reports.length, 0)
+  hasPeers = true
+  now += 60000
+  await app.refreshLocal()
+  assert.equal(fromScan(reports, now)('bot-a', pkg)?.state, 'install')
+  localIds = []
+  now += 60000
+  await app.refreshLocal()
+  assert.equal(fromScan(reports, now)('bot-a', pkg, now), undefined)
+})
+
 test('removing the last source clears the paired result and stops polling until another source is added', async (t) => {
   const a = await create(t)
   const reports = []
@@ -440,6 +563,13 @@ test('別端末への報告は毎分配布元を確認し、画面も更新す�
   offline = true
   await app.refreshLocal()
   assert.equal(fromScan(reports, now)('bot-a', next), undefined)
+  assert.equal(fromScan(reports, now)('bot-a', next, now)?.state, 'update')
+  const original = await readFile(a.file)
+  await writeFile(a.file, 'local edit while offline')
+  now += minute
+  await app.refreshLocal()
+  assert.equal(fromScan(reports, now)('bot-a', next, now), undefined)
+  await writeFile(a.file, original)
   offline = false
   now += minute
   await app.refreshLocal()
@@ -625,8 +755,17 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
   }
   const [, current] = await compare('current')
   assert.equal(current.request, undefined)
+  const ahead = async () => {
+    const snap = await client.snapshot(true, async () => ({ kind: 'bot', id }))
+    const [row] = snap.rows
+    assert.equal(row.state, 'update')
+    return { ...row, revision: snap.revision }
+  }
   a.remote.change(3, { ...files, 'skills/first/SKILL.md': 'new' })
+  const keep = await ahead()
+  assert.equal(keep.links, 'keep')
   const [, update] = await compare('update', 'keep')
+  assert.equal(keep.proof, update.proof)
   await client.act({ ...update, action: 'deferBot' })
   assert.equal(sent.length, 2)
   await client.act({
@@ -635,7 +774,10 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
     action: 'resume',
   })
   a.remote.change(4, { ...files, 'skills/example/SKILL.md': 'new version' })
+  const copy = await ahead()
+  assert.equal(copy.links, 'copy')
   const [, stale] = await compare('update', 'copy')
+  assert.equal(copy.proof, stale.proof)
   await writeFile(a.file, 'changed after selection')
   await host.refreshLocal()
   await assert.rejects(client.act({ ...stale, action: 'requestBot' }), /状態が変わりました/)

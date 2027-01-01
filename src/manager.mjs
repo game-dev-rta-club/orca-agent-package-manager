@@ -1,9 +1,9 @@
 import { gitHub, repoName, sourceInfo } from './github.mjs'
-import { inspectInstalled, listBots } from './local.mjs'
+import { inspectInstalled, inspectRecorded, listBots } from './local.mjs'
 import { projectState } from './projects.mjs'
 import { discoverProjects, mapLimited } from './discovery.mjs'
 import { checkOverlap } from './request-data.mjs'
-import { observation, scanLine } from './observations.mjs'
+import { inventoryToken, observation, scanLine, scanTokens } from './observations.mjs'
 
 const newSource = (name) => ({
   name,
@@ -151,7 +151,7 @@ export function manager(
     local.labels = local.bots.map(({ id, name }) => ({ id, name }))
     if (!remote?.roster) return local
     try {
-      if (force || !roster || clock() - roster.at > 60000) {
+      if (force || !roster || clock() - roster.at >= 60000) {
         roster = { at: clock(), ...(await remote.roster()) }
       }
       // A deleted bot can leave its folder behind. Use the CLI for membership,
@@ -309,11 +309,15 @@ export function manager(
     for (const s of c.sources) {
       if (!s.all) continue
       const pkg = packages ? packages.get(s.name) : await source(s.name).catch(() => null)
-      if (!pkg) continue
       for (const bot of bots) {
         if (bot.paired || !enabled(s, bot.id) || !roster.localIds.includes(bot.id)) continue
+        if (!pkg) {
+          const verified = await inspectRecorded(bot, s.name, storage).catch(() => null)
+          if (verified?.inventory) tokens.push(inventoryToken(bot.id, s, verified))
+          continue
+        }
         const status = await inspectInstalled(bot, pkg, storage).catch(() => ({ state: 'conflict' }))
-        tokens.push(observation(bot.id, pkg, status))
+        tokens.push(...scanTokens(bot.id, pkg, status))
       }
     }
     report(scanLine(tokens))
@@ -321,8 +325,9 @@ export function manager(
     lastRevision = c.revision
   }
   async function refreshLocal() {
-    if (!report || !hasPeers()) return
-    await reportLocal(await config(), (await listBots(root)).bots, true)
+    if (!report || !remote?.roster) return
+    const c = await config()
+    if (c.sources.some((s) => s.all)) await reportLocal(c, (await allBots()).bots, true)
   }
   const readPeer = async (id) => {
     const host = pairedHost(id)
@@ -334,7 +339,7 @@ export function manager(
     }
   }
   async function inspectBot(bot, pkg, peer, save = true) {
-    if (bot.paired) return peer?.(bot.id.split(':')[2], pkg) || { state: 'remote' }
+    if (bot.paired) return peer?.(bot.id.split(':')[2], pkg, cache.get(pkg.name)?.time) || { state: 'remote' }
     const local = await inspectInstalled(bot, pkg, storage, save)
     return {
       state: local.state,
@@ -654,7 +659,7 @@ export function manager(
     const peer = forBot && (await readPeer(dest.id))
     // Nothing is saved or sent until the entire visible selection passes.
     const verified = await mapLimited(sources, 3, async ({ s, item }) => {
-      const pkg = await source(s.name, { force: !skip, check: !skip })
+      const pkg = await source(s.name, { force: !skip, check: !skip || !!dest.paired })
       if (pkg.version !== item.version || (item.to && item.to !== pkg.head))
         throw Error(s.name + ' に新しい版が届きました。内容を再確認してください。')
       const data = { source: s.name, head: pkg.head, version: pkg.version }

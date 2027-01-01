@@ -15,6 +15,7 @@ export type RowInfo = {
   links?: 'keep' | 'copy'
   observed?: State
   checkedAt?: number
+  checkingPeer?: boolean
   proof?: string
   source: string
   version: string

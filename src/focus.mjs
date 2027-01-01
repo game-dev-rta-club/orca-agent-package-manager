@@ -65,7 +65,7 @@ export function statusItem(data) {
     if (r.error || r.request?.uncertain || r.state === 'conflict') kinds.push('warning')
     else if (r.reconfirm) kinds.push('target')
     else if (!r.request) {
-      if (r.state === 'remote') kinds.push('remote')
+      if (r.state === 'remote' && !r.checkingPeer) kinds.push('remote')
       if (['install', 'update'].includes(r.state)) kinds.push(r.state)
     }
   }

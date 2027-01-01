@@ -233,6 +233,13 @@ export default defineCheck({
     projects: [],
     sources: [{ ...demo.sources[0], includedBots: ['b'] }],
   }),
+  remoteChecking: check({
+    ...demo,
+    bots: [{ id: 'b', name: '記事編集（Mac mini）' }],
+    scope: { kind: 'bot', id: 'b' },
+    rows: [{ ...entry, bot: 'b', state: 'remote', checkingPeer: true }],
+    projects: [],
+  }),
   remote: check({
     ...demo,
     bots: [{ id: 'b', name: '記事編集（Mac mini）' }],
