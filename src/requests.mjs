@@ -27,6 +27,11 @@ function packageLink({ source, head, version, from, action }, pkg) {
   const path = pkg?.directory ? '/' + pkg.directory : ''
   let link = '[' + source + '](' + base + head + path + ')'
   if (pkg?.directory === null) link += ' (put the entire repository in a folder with the same name)'
+  if (pkg?.copies?.length) {
+    checkFiles(pkg.copies, true)
+    for (const name of new Set(pkg.copies.map((file) => file.path.split('/')[0])))
+      link += ' · [`' + name + '/`](' + base + head + '/' + encodeURIComponent(name) + ')'
+  }
   if (['update', 'updateProject'].includes(action) && from && from !== head)
     link += ' ([previous version](' + base + from + '))'
   return link
@@ -45,6 +50,13 @@ export function brief(request, sources) {
     return '- ' + label + packageLink(job, sources?.[i])
   })
   const header = ['**Packages**', '', ...items, '', '**Request**', '']
+  const copy = sources?.some((pkg) => pkg.copies?.length)
+    ? [
+        'Copy only the additional folders linked beside each package to the ' +
+          (request.target ? 'project' : 'bot') +
+          ' root, preserving their relative paths and contents. Leave other files in shared folders intact.',
+      ]
+    : []
   if (request.target) {
     const task = mixed
       ? 'install the new packages and update the others to the linked versions'
@@ -55,6 +67,7 @@ export function brief(request, sources) {
       ...header,
       'In `' + request.target + '`, please ' + task + '.',
       'Include all skills and accompanying files from each package in both `.agents/skills/` and `.claude/skills/`.',
+      ...copy,
       '',
       items.length === 1
         ? 'Open a pull request and include the package’s source link in its description.'
@@ -69,7 +82,7 @@ export function brief(request, sources) {
       : updating
         ? 'In this bot’s `skills/` directory, please update all skills and accompanying files from the listed packages to the linked versions.'
         : 'Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.'
-  const instructions = [task]
+  const instructions = [task, ...copy]
   if (sources?.some((pkg) => pkg.links === 'copy'))
     instructions.push(
       'Keep matching skill symlinks intact. If a linked skill needs a different version, back up the symlink outside `skills/` and install a copy for this bot only. Leave shared files untouched.',

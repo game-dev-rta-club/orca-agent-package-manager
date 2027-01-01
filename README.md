@@ -51,6 +51,14 @@ Opening Settings refreshes the Orca bot list. Deleted bots disappear from **Conf
 
 Paused bots stay visible. While a paired Mac is offline, Settings shows the last known names from that Mac. Expand **Earlier bot choices** to check IDs for bots still on the list without a display name. The plugin verifies recipients with live Orca data before sending a request.
 
+## Copy extra folders with skills
+
+In **Settings**, expand a package and choose **Install folders → Add a folder** to select a top-level directory from the source. By default the plugin manages only skills. Changing this setting updates the files checked and included in the next request. It never sends a request on its own.
+
+For example, choosing `instructions` asks the bot or project agent to copy `instructions/agentic-stack/AGENTS.md` once at that same path relative to the destination root. The root `AGENTS.md` and automatic loading settings stay untouched. Skills keep their usual destinations.
+
+Removing a folder from the selection leaves existing copies in place. Choices are per Mac. For a paired bot, select the same folders on both Macs.
+
 ## Remove a package or undo an update
 
 Removing a source or disabling the plugin stops checks. Installed files and earlier requests stay in place. Before making changes, check whether a request is still running. Use the source link in the original chat or pull request to identify the files for that package.

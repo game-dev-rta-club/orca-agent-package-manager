@@ -9,6 +9,7 @@ import {
   Input,
   read,
   Row,
+  Select,
   set,
   Stack,
   Switch,
@@ -328,6 +329,58 @@ function savedChats(s: Snapshot, src: Source) {
   )
 }
 
+function installFolders(src: Source) {
+  const selected = src.folders ?? []
+  const choices = (src.available ?? []).filter((name) => !selected.includes(name))
+  if (!selected.length && !choices.length) return null
+  const update = (folder: string, value: boolean) =>
+    change({ action: 'folder', source: src.name, folder, value })
+  return (
+    <Box gap="sm">
+      <Text size="sm" weight="semibold">
+        {t('installFolders')}
+      </Text>
+      <Row align="center" gap="xs" wrap>
+        <Text size="sm">{src.directory ? src.directory + '/' : t('skills')}</Text>
+        <Text size="xs" muted>
+          {t('installSkills')}
+        </Text>
+      </Row>
+      {selected.map((folder) => (
+        <Row key={'copy:' + folder} align="center" gap="xs">
+          <Box grow shrink minWidth={0}>
+            <Text size="sm">{folder + '/'}</Text>
+          </Box>
+          <Text size="xs" muted>
+            {t('copyFolder')}
+          </Text>
+          <IconButton
+            icon="remove"
+            label={t('removeFolder', { folder, name: src.name })}
+            tooltip={t('keepFiles')}
+            size="xs"
+            variant="ghost"
+            disabled={locked()}
+            onPress={() => update(folder, false)}
+          />
+        </Row>
+      ))}
+      {!!choices.length && (
+        <Select
+          key={'folder:' + src.name + ':' + selected.join('/')}
+          label={t('folderFor', { name: src.name })}
+          labelHidden
+          value=""
+          placeholder={t('addFolder')}
+          disabled={locked()}
+          options={choices.map((folder) => ({ value: folder, label: folder + '/' }))}
+          onChange={(folder) => update(folder, true)}
+        />
+      )}
+    </Box>
+  )
+}
+
 function settingsFor(s: Snapshot, src: Source) {
   const name = src.name
   const open = !read(collapsed).includes(name)
@@ -394,6 +447,7 @@ function settingsFor(s: Snapshot, src: Source) {
               disabled={locked()}
               onChange={(value) => change({ action: 'github', source: name, value })}
             />
+            {installFolders(src)}
             <Box key={'answers:' + name} border radius="md" gap="none" paddingX="sm">
               <Collapsible
                 key={'conversations:' + name}

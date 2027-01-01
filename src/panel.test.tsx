@@ -1377,3 +1377,38 @@ test('空のパッケージは対象や対象外の空欄を並べず、会話�
   assert.deepEqual(calls, [])
   await finish()
 })
+
+test('追加フォルダはリポジトリの設定で選択し、スキルとは分けて表示する', async () => {
+  const source = demo.sources[0].name
+  const snapshot = (folders: string[]) => ({
+    ...demo,
+    sources: [{ ...demo.sources[0], directory: 'skills', available: ['instructions', 'scripts'], folders }],
+  })
+  const initial = snapshot([])
+  const selected = snapshot(['instructions'])
+  const add = await showSettings(initial, selected)
+  const picker = { label: source + ' からフォルダを追加' }
+  assert.ok(add.view.find({ text: 'skills/' }))
+  assert.ok(add.view.find({ text: 'スキルとして導入' }))
+  await add.view.select(picker, 'instructions')
+  assert.equal(add.calls.length, 1)
+  assert.deepEqual(add.calls[0], {
+    action: 'folder',
+    folder: 'instructions',
+    source,
+    value: true,
+    revision: initial.revision,
+    epoch: initial.epoch,
+  })
+  assert.ok(add.view.find({ text: 'instructions/' }))
+  assert.ok(add.view.find({ text: 'そのままコピー' }))
+  assert.deepEqual(add.view.find(picker)?.props.options, [{ value: 'scripts', label: 'scripts/' }])
+  await add.finish()
+  const remove = await showSettings(selected, initial)
+  await remove.view.press({ label: source + ' の instructions/ を対象から外す' })
+  assert.equal(remove.calls.length, 1)
+  assert.equal(remove.calls[0].action, 'folder')
+  assert.equal(remove.calls[0].value, false)
+  assert.equal(remove.view.find({ text: 'そのままコピー' }), null)
+  await remove.finish()
+})

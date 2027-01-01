@@ -1,5 +1,5 @@
 import { repoName, keyFor, tree, sourceInfo, download, lockFor, readLock } from './github.mjs'
-import { fingerprint, reference, readReference } from './references.mjs'
+import { fingerprint, reference, readReference, managed } from './references.mjs'
 
 // Older PRs recorded the source and version in the repository. A new
 // installation needs only the two copies of the skills on the default branch.
@@ -13,8 +13,44 @@ export function locations(source) {
 
 const destinations = ['.agents/skills/', '.claude/skills/']
 
+// Extra folders have exactly one copy at the project root, even though
+// skills go to two destinations. Check parents without scanning siblings.
+function projectFiles(entries, wanted, refs) {
+  const actual = new Map()
+  if (!wanted.copies) return actual
+  const paths = new Map()
+  for (const entry of entries) {
+    const key = entry.path.normalize('NFC').toLowerCase()
+    paths.set(key, paths.has(key) ? null : entry)
+  }
+  const known = refs.map((ref) => new Map(ref.copies))
+  for (const [path] of wanted.copies) {
+    let prefix = ''
+    for (const part of path.split('/')) {
+      prefix = prefix ? prefix + '/' + part : part
+      const entry = paths.get(prefix.normalize('NFC').toLowerCase())
+      if (entry === undefined) continue
+      if (
+        entry?.path !== prefix ||
+        (prefix !== path
+          ? entry.type !== 'tree'
+          : entry.type !== 'blob' || !['100644', '100755'].includes(entry.mode))
+      )
+        throw Error('同名のファイルや外部リンクがあります。' + prefix)
+      if (prefix === path) {
+        const hash = fingerprint([entry])
+        if (!known.some((ref) => ref.get(path) === hash))
+          throw Error(path + ' に独自の変更があります。上書きしません。')
+        actual.set(path, hash)
+      }
+    }
+  }
+  return actual
+}
+
 function inspectCopies(entries, wanted, installed, recent) {
   const refs = [wanted, installed, ...recent].filter(Boolean)
+  const extra = projectFiles(entries, wanted, refs)
   const names = new Set(refs.flatMap((ref) => ref.skills.map(([name]) => name)))
   const folders = new Map([...names].map((n) => [n.toLowerCase(), n]))
   const copies = destinations.map((prefix) => {
@@ -38,14 +74,17 @@ function inspectCopies(entries, wanted, installed, recent) {
       group.push({ ...entry, path })
       files.set(name, group)
     }
-    return new Map([...files].map(([name, files]) => [name, fingerprint(files)]))
+    const actual = new Map(extra)
+    for (const [name, group] of files) actual.set(name, fingerprint(group))
+    return actual
   })
-  const matches = (ref) =>
-    ref &&
-    copies.every(
-      (copy) =>
-        copy.size === ref.skills.length && ref.skills.every(([name, hash]) => copy.get(name) === hash),
+  const matches = (ref) => {
+    if (!ref) return false
+    const expected = managed(ref)
+    return copies.every(
+      (copy) => copy.size === expected.length && expected.every(([name, hash]) => copy.get(name) === hash),
     )
+  }
   if (matches(wanted)) return { state: 'ready', installed: wanted }
   if (copies.every((copy) => copy.size === 0)) return { state: 'setup', installed: null }
   const previous = [installed, ...recent].find(matches)
@@ -55,7 +94,9 @@ function inspectCopies(entries, wanted, installed, recent) {
   // the existing content before offering to change it.
   const compatible = refs.find((ref) => {
     const expected = new Map(ref.skills)
-    return copies.every((copy) => [...copy].every(([name, hash]) => expected.get(name) === hash))
+    return copies.every((copy) =>
+      [...copy].every(([name, hash]) => extra.has(name) || expected.get(name) === hash),
+    )
   })
   if (compatible) return { state: 'update', installed: compatible === wanted ? null : compatible }
   // An older installation seen for the first time on another device has

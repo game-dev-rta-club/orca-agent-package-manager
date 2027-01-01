@@ -54,7 +54,21 @@ export function requestJobs({ action, bot, target, packages }) {
 // Detect conflicting selections before creating a PR or changing the first file.
 export function checkOverlap(packages) {
   const owners = new Map()
+  const paths = new Set()
+  const parents = new Set()
   for (const pkg of packages) {
+    for (const { path } of pkg.copies ?? []) {
+      const key = path.normalize('NFC').toLowerCase()
+      const parts = key.split('/')
+      if (paths.has(key) || parents.has(key)) throw Error('コピー先が別のパッケージと重複しています。')
+      paths.add(key)
+      while (parts.length > 1) {
+        parts.pop()
+        const dir = parts.join('/')
+        if (paths.has(dir)) throw Error('コピー先が別のパッケージと重複しています。')
+        parents.add(dir)
+      }
+    }
     for (const file of pkg.files) {
       const name = file.path.split('/')[0]
       const key = name.toLowerCase()

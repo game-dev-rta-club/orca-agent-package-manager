@@ -222,9 +222,17 @@ export function start(orca, options = {}) {
     if (
       accept(ctx) === 'settings' &&
       !(input?.action === 'selectProject' && input.value === false) &&
-      !['add', 'remove', 'default', 'github', 'expandBots', 'clearBot', 'resume', 'resumeProject'].includes(
-        input?.action,
-      )
+      ![
+        'add',
+        'remove',
+        'folder',
+        'default',
+        'github',
+        'expandBots',
+        'clearBot',
+        'resume',
+        'resumeProject',
+      ].includes(input?.action)
     )
       throw Error('依頼は通知画面から行ってください。')
     return run(async () => {

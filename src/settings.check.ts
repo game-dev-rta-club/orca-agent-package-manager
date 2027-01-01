@@ -12,6 +12,9 @@ const sample: Snapshot = {
     {
       ...demo.sources[0],
       name: 'game-dev-rta-club/agentic-stack',
+      directory: 'skills',
+      available: ['instructions', 'scripts'],
+      folders: ['instructions'],
       includedBots: ['a'],
       excludedBots: ['b'],
       excludedProjects: [{ id: 'test', name: '実験用', target: 'sample/other' }],
@@ -21,6 +24,7 @@ const sample: Snapshot = {
   ],
 }
 export default defineCheck({
+  folders: settings({ ...demo, sources: [{ ...sample.sources[0], folders: [] }] }),
   settings: settings(sample),
   conversations: settings(sample, { source: sample.sources[0].name }),
   saved: settings(

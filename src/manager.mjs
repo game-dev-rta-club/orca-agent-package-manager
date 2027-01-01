@@ -1,4 +1,4 @@
-import { gitHub, repoName, sourceInfo } from './github.mjs'
+import { copyFolder, gitHub, repoName, sourceInfo } from './github.mjs'
 import { inspectInstalled, inspectRecorded, listBots } from './local.mjs'
 import { projectState } from './projects.mjs'
 import { discoverProjects, mapLimited } from './discovery.mjs'
@@ -294,8 +294,13 @@ export function manager(
   }
   // A successful source check supplies the validator for the next check.
   // Keep the short error backoff unless the user explicitly retries.
-  const source = (name, { force = false, check = true } = {}) =>
-    cached(name, (previous) => sourceInfo(api, name, previous), force || (check && !cache.get(name)?.error))
+  const source = ({ name, folders = [] }, { force = false, check = true } = {}) =>
+    cached(
+      name,
+      (previous) => sourceInfo(api, name, previous, folders),
+      force || (check && !cache.get(name)?.error),
+      JSON.stringify(folders),
+    )
   let lastReport = 0,
     lastRevision = -1
   // A paired Mac can open these bots even if it has no bots of its own.
@@ -308,7 +313,7 @@ export function manager(
     const tokens = []
     for (const s of c.sources) {
       if (!s.all) continue
-      const pkg = packages ? packages.get(s.name) : await source(s.name).catch(() => null)
+      const pkg = packages ? packages.get(s.name) : await source(s).catch(() => null)
       for (const bot of bots) {
         if (bot.paired || !enabled(s, bot.id) || !roster.localIds.includes(bot.id)) continue
         if (!pkg) {
@@ -318,6 +323,15 @@ export function manager(
         }
         const status = await inspectInstalled(bot, pkg, storage).catch(() => ({ state: 'conflict' }))
         tokens.push(...scanTokens(bot.id, pkg, status))
+        // Other installations may still be tracking only skills. Keep that
+        // report separate and never replace the host's full installation record.
+        if (pkg.copies) {
+          const skills = { ...pkg, version: pkg.skillVersion, copies: undefined }
+          const base = await inspectInstalled(bot, skills, storage, false).catch(() => ({
+            state: 'conflict',
+          }))
+          tokens.push(...scanTokens(bot.id, skills, base))
+        }
       }
     }
     report(scanLine(tokens))
@@ -416,6 +430,7 @@ export function manager(
       )
       const row = {
         name: s.name,
+        folders: s.folders ?? [],
         all: s.all,
         github: s.github,
         head: '',
@@ -432,7 +447,9 @@ export function manager(
       if (s.all || s.github)
         try {
           const prior = cache.get(s.name)?.value
-          pkg = await source(s.name, { force, check: checkSources })
+          pkg = await source(s, { force, check: checkSources })
+          row.available = pkg.available
+          row.directory = pkg.directory
           if (s.all && prior?.version !== pkg.version) reportChanged = true
           packages.set(s.name, pkg)
           row.version = pkg.version
@@ -659,7 +676,7 @@ export function manager(
     const peer = forBot && (await readPeer(dest.id))
     // Nothing is saved or sent until the entire visible selection passes.
     const verified = await mapLimited(sources, 3, async ({ s, item }) => {
-      const pkg = await source(s.name, { force: !skip, check: !skip || !!dest.paired })
+      const pkg = await source(s, { force: !skip, check: !skip || !!dest.paired })
       if (pkg.version !== item.version || (item.to && item.to !== pkg.head))
         throw Error(s.name + ' に新しい版が届きました。内容を再確認してください。')
       const data = { source: s.name, head: pkg.head, version: pkg.version }
@@ -765,13 +782,27 @@ export function manager(
     let note = '保存しました。'
     if (action === 'add') {
       if (s) throw Error('登録済みです。')
-      await source(name, { force: true })
+      await source({ name }, { force: true })
       c.sources.push(newSource(name))
       note = name + ' を登録しました。'
     } else if (action === 'remove') {
       c.sources = c.sources.filter((v) => v !== s)
       for (const id of cache.keys()) if (id === name || id.endsWith(':' + name)) cache.delete(id)
       note = '登録を外しました。インストール済みのファイルは残ります。'
+    } else if (action === 'folder') {
+      const folders = s.folders ?? []
+      if (
+        !copyFolder(input.folder) ||
+        typeof input.value !== 'boolean' ||
+        folders.includes(input.folder) === input.value
+      )
+        throw Error('コピーするフォルダを確認してください。')
+      const next = setMembership(folders, input.folder, input.value).sort()
+      // Validate additions against the live tree. Removing a vanished folder
+      // must still be possible, and never deletes files on the user's machine.
+      if (input.value) await source({ name, folders: next }, { force: true })
+      else cache.delete(name)
+      s.folders = next
     } else if (action === 'default' || action === 'github') {
       if (typeof input.value !== 'boolean') throw Error('連携の設定をご確認ください。')
       if (action === 'default') s.all = input.value
