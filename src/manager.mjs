@@ -1,3 +1,4 @@
+import { hasCodexHook } from './codex-hook.mjs'
 import { copyFolder, gitHub, repoName, sourceInfo } from './github.mjs'
 import { inspectInstalled, inspectRecorded, listBots } from './local.mjs'
 import { projectState } from './projects.mjs'
@@ -449,6 +450,7 @@ export function manager(
           const prior = cache.get(s.name)?.value
           pkg = await source(s, { force, check: checkSources })
           row.available = pkg.available
+          if (hasCodexHook(pkg)) row.codexHook = true
           row.directory = pkg.directory
           if (s.all && prior?.version !== pkg.version) reportChanged = true
           packages.set(s.name, pkg)

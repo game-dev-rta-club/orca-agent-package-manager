@@ -352,7 +352,7 @@ function installFolders(src: Source) {
             <Text size="sm">{folder + '/'}</Text>
           </Box>
           <Text size="xs" muted>
-            {t('copyFolder')}
+            {t(folder === 'hooks' && src.codexHook ? 'registerCodexHook' : 'copyFolder')}
           </Text>
           <IconButton
             icon="remove"

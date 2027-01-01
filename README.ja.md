@@ -83,6 +83,10 @@ Orca の一覧から導入したプラグイン本体は、Orca の設定に従�
 
 たとえば `instructions` を選ぶと、配布元の `instructions/example/AGENTS.md` を、bot またはプロジェクトのルートから同じ相対パスに 1 回コピーするよう依頼します。ルートの `AGENTS.md` への追記や、自動読み込みの設定は行いません。スキルの配置先はこれまでと同じです。
 
+`game-dev-rta-club/agentic-stack` で `hooks/` を選び、設定に「コピーと Codex への登録を依頼」と表示された場合は、Claude Code が作業を担当しても、Codex 用の会話開始フックを登録するところまで依頼します。対象は配布元の `hooks/agentic-stack/` にフック本体と設定用スクリプトがそろっている場合です。プロジェクトでは `.codex/hooks.json` の変更も PR に含めます。ほかの配布元やフォルダはコピーだけです。
+
+「最新」は選択したファイルの照合結果です。登録状態は bot の報告や PR で確認してください。登録済みでも、実行には利用先のフォルダへの信頼と、Codex の [`/hooks` での承認](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)が必要です。Claude Code の設定や利用者の承認状態は変更しません。
+
 フォルダを対象から外しても、コピー済みのファイルは残ります。設定は端末ごとに保存されます。別端末の bot も確認する場合は、両方の端末で同じフォルダを選んでください。
 
 ## スキルを削除する・更新前に戻す
@@ -147,24 +151,38 @@ bot のある Mac は、約1分ごとに実ファイルを読み直します。�
 
 bot への依頼はオーナー本人のメッセージとして、その bot のホームチャットに届きます。作業中の bot には順番を待ってもらいます。目的のホームチャットを特定できない場合は送信しません。
 
-設定・通知・依頼文の単位は配布元のリポジトリです。依頼文の各行には、選んだ版へのリンクが入ります。新規と更新が混ざる場合は行ごとに「New」「Update」が付きます。新規1件の例です。
+設定・通知・依頼文の単位は配布元のリポジトリです。依頼文の各行には、選んだ版へのリンクが入ります。新規と更新が混ざる場合は行ごとに「New」「Update」が付きます。スキルと Codex 用フックを一緒に導入する例です。
 
 > **Packages**
 >
-> - [game-dev-rta-club/agentic-stack](https://github.com/game-dev-rta-club/agentic-stack/tree/2310b39102e3f5a72957d73d565f79431c3e89f8/skills)
+> - [game-dev-rta-club/agentic-stack](https://github.com/game-dev-rta-club/agentic-stack/tree/52926edb659f2ad090566b78b38cfaeff7dcedb3/skills) · [`hooks/`](https://github.com/game-dev-rta-club/agentic-stack/tree/52926edb659f2ad090566b78b38cfaeff7dcedb3/hooks)
 >
 > **Request**
 >
 > Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.
-> For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
-> Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
-> Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
 >
-> Please share the result in this chat.
+> **1. Stage and verify skills**
+> - For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
+> - Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
+> - Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
+>
+> **2. Copy additional folders**
+> - Copy only the additional folders linked beside each package to the bot root, preserving their relative paths and contents. Leave other files in shared folders intact.
+>
+> **3. Register the Codex hook**
+> - Register this for `game-dev-rta-club/agentic-stack` even if Claude Code is handling the request or the files already match.
+> - Review `hooks/agentic-stack/codex-session-start.rb` and `hooks/agentic-stack/setup.rb`. Verify both against the linked commit before running anything from this folder.
+> - From the bot root run `ruby hooks/agentic-stack/setup.rb`. Preserve other hooks. Do not change Claude Code settings or approve the project or hook for the user.
+> - Verify that the agentic-stack SessionStart command appears exactly once in `.codex/hooks.json` for new sessions. If blocked, explain what remains.
+> - The bot may link `.agents/skills` to `skills/`. Check the link target before reporting missing skills.
+>
+> **Report**
+> - Report file installation, Codex registration and approval separately. If approval is pending or unknown, explain how to check project trust and `/hooks` in Codex.
+> - Please share the result in this chat.
 
 導入先の bot または agent が、Node.js と `npx` を使って [Vercel の skills CLI](https://github.com/vercel-labs/skills) を実行します。プラグインの権限や自動チェックに npm は不要です。配布元が非公開の場合は、実行する端末にも読み取り権限が必要です。
 
-指定した版をパッケージごとに別の一時フォルダへ入れ、内容と実行権限を確認します。bot は共有の `skills/` を使い、プロジェクトは両方の配置先に反映します。反映できたスキルの `skills-lock.json` の項目だけをルートのファイルにまとめます。別の配布元と衝突したときは作業を止めます。追加フォルダは従来どおりコピーだけです。
+指定した版をパッケージごとに別の一時フォルダへ入れ、内容と実行権限を確認します。bot は共有の `skills/` を使い、プロジェクトは両方の配置先に反映します。反映できたスキルの `skills-lock.json` の項目だけをルートのファイルにまとめます。別の配布元と衝突したときは作業を止めます。
 
 更新の検出には引き続き配布元の既定ブランチと実ファイルを使います。`skills-lock.json` だけがない既存の導入先に、再インストールの通知は出ません。スキルの削除や取り消しでは、対応するロックファイルの項目も見直してください。
 

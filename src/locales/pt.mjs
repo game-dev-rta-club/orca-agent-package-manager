@@ -150,6 +150,7 @@ export default /** @type {const} */ ({
   skills: 'Habilidades',
   installSkills: 'Instalar como habilidades',
   copyFolder: 'Copiar sem alterações',
+  registerCodexHook: 'Copiar e registrar no Codex',
   addFolder: 'Adicionar pasta',
   folderFor: 'Adicionar pasta de {name}',
   removeFolder: 'Parar de copiar {folder}/ de {name}',

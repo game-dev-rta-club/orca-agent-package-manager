@@ -149,6 +149,7 @@ export default /** @type {const} */ ({
   skills: 'Skills',
   installSkills: 'Als Skills installieren',
   copyFolder: 'Unverändert kopieren',
+  registerCodexHook: 'Kopieren und in Codex registrieren',
   addFolder: 'Ordner hinzufügen',
   folderFor: 'Ordner aus {name} hinzufügen',
   removeFolder: '{folder}/ aus {name} nicht mehr kopieren',

@@ -149,6 +149,7 @@ export default /** @type {const} */ ({
   skills: '스킬',
   installSkills: '스킬로 설치',
   copyFolder: '그대로 복사',
+  registerCodexHook: '복사 후 Codex에 등록',
   addFolder: '폴더 추가',
   folderFor: '{name}에서 폴더 추가',
   removeFolder: '{name}의 {folder}/ 복사 중지',
