@@ -55,7 +55,7 @@ Paused bots stay visible. While a paired Mac is offline, Settings shows the last
 
 In **Settings**, expand a package and choose **Install folders → Add a folder** to select a top-level directory from the source. By default the plugin manages only skills. Changing this setting updates the files checked and included in the next request. It never sends a request on its own.
 
-For example, choosing `instructions` asks the bot or project agent to copy `instructions/agentic-stack/AGENTS.md` once at that same path relative to the destination root. The root `AGENTS.md` and automatic loading settings stay untouched. Skills keep their usual destinations.
+For example, choosing `instructions` asks the bot or project agent to copy `instructions/example/AGENTS.md` once at that same path relative to the destination root. The root `AGENTS.md` and automatic loading settings stay untouched. Skills keep their usual destinations.
 
 Removing a folder from the selection leaves existing copies in place. Choices are per Mac. For a paired bot, select the same folders on both Macs.
 
@@ -79,8 +79,15 @@ Requests use links to exact commits. Each repository is one package. A mixed sel
 > **Request**
 >
 > Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.
+> For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
+> Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
+> Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
 >
 > Please share the result in this chat.
+
+The receiving bot or agent needs Node.js, `npx` and access to each source to run the [skills CLI](https://github.com/vercel-labs/skills). It stages the exact revision in an empty directory, checks files and modes, then applies the requested files to the bot’s shared `skills/` or both project directories. It merges only verified entries into the root `skills-lock.json`. Extra folders are copied separately.
+
+The plugin still compares installed files with the source’s default branch. It does not run npm or require a lockfile for existing installs. When removing or reverting a skill, review its lock entry too.
 
 A bot receives the message as the owner. A busy bot queues it. For a project, the agent needs access to read the source, push a branch and open a PR in the target. The plugin uses the target’s default branch to check what has landed. The request asks the agent to include the source link and leave the PR open. Project updates use the same manual flow each time. No GitHub Actions workflow is added.
 
@@ -90,7 +97,7 @@ A bot receives the message as the owner. A busy bot queues it. For a project, th
 
 - **Contents.** The first matching layout on the default branch wins. The search order is `skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md`, `<name>/SKILL.md`, then `SKILL.md` at the root. All skills in that layout and their accompanying files are included. A root skill uses the repository name as its folder.
 - **Limits.** Up to 500 files, 2 MiB per file and 10 MiB per package. Links, submodules in a package and truncated GitHub trees are unsupported. The checks compare paths, file contents and executable bits. Changed local files may need review.
-- **Trust.** Add sources you trust. Your bot or agent chooses how to carry out each request with its own permissions. A private source can only be requested for a private project. Check who can access the target and its chats before sharing a private package.
+- **Trust.** Add sources you trust. Your bot or agent uses its own permissions to carry out each request. A private source can only be requested for a private project. Check who can access the target and its chats before sharing a private package.
 - **Permissions.** This is an Orca `trusted-worker` plugin. Its Node.js worker runs with your OS account’s access. It reads local bot metadata and skill files and uses the Orca and GitHub CLIs. `storage:own` stores preferences, display names for bots with saved choices, requests and comparison records. `workspace:read` identifies the active workspace. `workspace:create` and `agent:launch` let a confirmed project request start an agent.
 - **Local access and requests.** The worker reads IDs and names from `~/.orca/bots/*/bot.json` and compares them with the Orca CLI’s bot list. It checks files against GitHub using your signed-in `gh` account. It uses the Orca CLI to identify the owner’s home chat and, only when you ask, send the package links and instructions there. Confirming a project request creates a workspace and starts the default agent on the selected computer.
 - **Linked skills.** A repository update keeps existing links to matching skills. If the linked version differs, the panel explains that an update asks the bot to back up the link and use its own copy. Shared files stay in place.

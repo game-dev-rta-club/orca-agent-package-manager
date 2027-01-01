@@ -50,6 +50,14 @@ export function brief(request, sources) {
     return '- ' + label + packageLink(job, sources?.[i])
   })
   const header = ['**Packages**', '', ...items, '', '**Request**', '']
+  // Stage outside the destination: skills add may replace whole directories.
+  // Never interpolate package data into a shell command.
+  const install = [
+    "For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. " +
+      'Replace SOURCE with the first URL on that package’s line.',
+    'Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.',
+    'Merge only complete, verified skill entries into `skills-lock.json` at the ' + (request.target ? 'project' : 'bot') + ' root.',
+  ]
   const copy = sources?.some((pkg) => pkg.copies?.length)
     ? [
         'Copy only the additional folders linked beside each package to the ' +
@@ -67,6 +75,7 @@ export function brief(request, sources) {
       ...header,
       'In `' + request.target + '`, please ' + task + '.',
       'Include all skills and accompanying files from each package in both `.agents/skills/` and `.claude/skills/`.',
+      ...install,
       ...copy,
       '',
       items.length === 1
@@ -82,7 +91,7 @@ export function brief(request, sources) {
       : updating
         ? 'In this bot’s `skills/` directory, please update all skills and accompanying files from the listed packages to the linked versions.'
         : 'Please install all skills and accompanying files from the listed packages in this bot’s `skills/` directory.'
-  const instructions = [task, ...copy]
+  const instructions = [task, ...install, ...copy]
   if (sources?.some((pkg) => pkg.links === 'copy'))
     instructions.push(
       'Keep matching skill symlinks intact. If a linked skill needs a different version, back up the symlink outside `skills/` and install a copy for this bot only. Leave shared files untouched.',
