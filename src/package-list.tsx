@@ -6,7 +6,6 @@ export type Choice = {
   data: Selection
   destination: Pick<Change, 'action' | 'bot' | 'projectId' | 'target'>
   label: string
-  command: string
   tip: string
   warning?: string
   menu: OrcaNode
@@ -105,6 +104,8 @@ function list(key: string, rows: Choice[], ui: Handlers) {
   const deferred = rows.filter((row) => decision(row) === 'defer')
   const pending = chosen.length + deferred.length !== rows.length
   const deferAll = !pending && !chosen.length
+  const updatesOnly = chosen.length > 0 && chosen.every(({ data }) => data.state === 'update')
+  const command = !bot ? t('askAgent') : updatesOnly ? t('askBotUpdate') : t('askBot')
 
   function mark({ data }: Choice, choice: Decision) {
     if (ui.busy) return
@@ -230,7 +231,7 @@ function list(key: string, rows: Choice[], ui: Handlers) {
           tooltip={deferAll ? t('saveSkipsHint') : deferred.length ? t('withSkips', { tip }) : tip}
           onPress={confirm}
         >
-          {deferAll ? t('confirmSkips') : rows[0].command}
+          {deferAll ? t('confirmSkips') : command}
         </Button>
       </Row>
     </Stack>

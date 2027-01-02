@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
@@ -45,6 +46,7 @@ function plainRequest(text, project = false) {
   const lines = packages.split('\n')
   assert.ok(lines.length > 0 && lines.every((line) => /^- (?:(?:Update|New) )?\[/.test(line)))
   if (project) {
+    assert.doesNotMatch(goal, /independent copy|obsolete lock entries|bot’s/)
     assert.ok(goal.includes('`' + dest + '`'))
     assert.ok(goal.includes('`.agents/skills/`') && goal.includes('`.claude/skills/`'))
     assert.doesNotMatch(text, /GitHub Actions|workflow|daily|scheduled|secret|\.github\//)
@@ -53,6 +55,14 @@ function plainRequest(text, project = false) {
     return
   }
   assert.match(goal, /this bot’s `skills\/`/)
+  assert.match(goal, /regular, independent copy in this bot’s `skills\/`/)
+  assert.match(goal, /Preserve unrelated skills.*\.agents\/skills.*\.claude\/skills/)
+  assert.doesNotMatch(goal, /Keep (matching|existing) skill symlinks/)
+  if (goal.includes('update the') || goal.includes('update all skills')) {
+    assert.match(goal, /renamed or removed.*unclear ownership or modified local copies/)
+    assert.match(goal, /symlinks themselves.*even if versions match.*obsolete unmodified copies/)
+    assert.match(goal, /Never write through links or change shared files/)
+  } else assert.doesNotMatch(goal, /obsolete lock entries/)
   assert.doesNotMatch(text, /Precautions|overwrite|local edits|scripts|execute|run instructions/)
   assert.equal(result, 'Please share the result in this chat.')
 }
@@ -458,16 +468,16 @@ test('スキルが1件、5件、6件でも設定したリポジトリだけを�
   assert.equal(new Set(prompts).size, 1)
 })
 
-test('旧版の端末から届いた導入済みの差分もすべて更新にする', () => {
-  for (const state of ['partial', 'repair']) {
-    for (const links of [undefined, [['example', 'hash']]]) {
-      const proof = observation(id, pkg, { state, links })
-      const row = fromScan([{ level: 'info', ts: Date.now(), line: scanLine([proof]) }])(id, pkg)
-      assert.equal(row.state, 'update')
-      assert.equal(row.proof, proof)
-      assert.equal(row.links, links ? 'keep' : undefined)
-      assert.ok(!('partial' in row))
-    }
+test('旧版の端末から届いたリンクや不足分は維持方法を選ばず更新にまとめる', () => {
+  // Construct v0.18 tokens independently of the new sender.
+  for (const state of ['partial', 'repair', 'linked', 'links-partial', 'links-update', 'links-repair', 'copy-update']) {
+    const key = createHash('sha256').update(JSON.stringify([id, pkg.name, pkg.version, state])).digest('hex').slice(0, 24)
+    const proof = ['partial', 'linked'].includes(state) ? key : key + '.' + 'a'.repeat(24)
+    const row = fromScan([{ level: 'info', ts: Date.now(), line: scanLine([proof]) }])(id, pkg)
+    assert.equal(row.state, 'update')
+    assert.equal(row.proof, proof)
+    assert.ok(!('links' in row))
+    assert.ok(!('partial' in row))
   }
 })
 

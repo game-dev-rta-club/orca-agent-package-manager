@@ -217,7 +217,6 @@ function more(key: string, label: string, busy: boolean, hint = t('notificationS
 
 const statusKeys = {
   remote: 'statusRemote',
-  linked: 'statusLinked',
   install: 'statusInstall',
   update: 'statusUpdate',
   current: 'statusCurrent',
@@ -241,7 +240,7 @@ function botStatus(r: RowInfo): [string, Tone] {
   }
   if (r.state === 'remote') return [r.checkingPeer ? t('checking') : status('remote'), 'neutral']
   if (r.state === 'conflict') return [t('statusCheck'), 'warning']
-  if (r.state === 'current' || r.state === 'linked') return [status(r.state), 'success']
+  if (r.state === 'current') return [status(r.state), 'success']
   return [status(r.state), r.state === 'update' ? 'accent' : 'warning']
 }
 
@@ -351,9 +350,7 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
       {choices}
     </Stack>
   )
-  const warning = r.links === 'copy' ? t('linkedCopy') : undefined
-  if (r.request)
-    return { card: sent(r.request, { ...destination, ...data }, ui, botStatus(r), menu, detail, warning) }
+  if (r.request) return { card: sent(r.request, { ...destination, ...data }, ui, botStatus(r), menu, detail) }
   if (retry && r.checkingPeer)
     return {
       card: packageCard(source, ...botStatus(r), <Spinner label={t('checking')} labelHidden />),
@@ -391,8 +388,6 @@ function notification(s: Snapshot, r: RowInfo, ui: Actions): Notice {
       detail,
       tip,
       label: status(state),
-      warning,
-      command: t('askBot'),
     },
   }
 }
@@ -524,7 +519,6 @@ function projectRow(s: Snapshot, p: Project, ui: Actions): Notice {
             {detail}
           </Stack>
         ) : null,
-      command: t('askAgent'),
       tip: t('agentTip', { host: chosen.hostName || t('thisDevice') }),
     },
   }
@@ -618,7 +612,7 @@ function inventory(s: Snapshot, ui: Actions) {
       const detail =
         item.state === 'update' && item.from
           ? item.from.slice(0, 8) + ' → ' + item.to.slice(0, 8)
-          : ['current', 'linked'].includes(item.state)
+          : item.state === 'current'
             ? t('source') + ' ' + item.to.slice(0, 8)
             : undefined
       return row(label, tone, undefined, detail)
@@ -713,7 +707,7 @@ function noNotices(s: Snapshot, sources: Source[], rows: RowInfo[], projects: Pr
     return quiet('standby', t('noAlerts'))
 
   const verified = new Set([
-    ...rows.filter((r) => ['current', 'linked'].includes(r.state)).map((r) => r.source),
+    ...rows.filter((r) => r.state === 'current').map((r) => r.source),
     ...projects.filter((p) => p.state === 'ready').map((p) => p.source),
   ])
   if (verified.size) {
@@ -749,10 +743,7 @@ export function noticePage(s: Snapshot, ui: Actions) {
   const rows = s.rows.filter((r) => match(r.source) && !s.problems.includes(r.source))
   const projects = s.projects.filter((p) => match(p.source))
   const todo = rows
-    .filter(
-      (r) =>
-        r.reconfirm || r.error || r.request || !['current', 'linked', 'off', 'skipped'].includes(r.state),
-    )
+    .filter((r) => r.reconfirm || r.error || r.request || !['current', 'off', 'skipped'].includes(r.state))
     .sort((a, b) => Number(!!a.request) - Number(!!b.request))
   const changes = projects.filter(
     (p) => !p.skipped && (p.state !== 'ready' || p.warning || p.error || p.request),

@@ -178,7 +178,7 @@ export function manager(
     if (!saved || saved.version !== version) return
     // Losing the peer's scan, or gaining it after an older "check" request,
     // must not invite a second request for the same package version.
-    const paired = slot.startsWith('bot:paired:') && !['current', 'linked', 'conflict'].includes(state)
+    const paired = slot.startsWith('bot:paired:') && !['current', 'conflict'].includes(state)
     if (paired && (state === 'remote' || saved.state === 'remote')) return saved
     // A single repository request can still be in progress as files appear.
     // Retain its receipt across upgrades from the old install/repair states.
@@ -358,11 +358,9 @@ export function manager(
     const local = await inspectInstalled(bot, pkg, storage, save)
     return {
       state: local.state,
-      // A shared link can change independently of the last verified version.
-      from: local.changedLink || (local.state === 'update' && local.from === pkg.head) ? null : local.from,
-      ...(local.links
-        ? { links: local.changedLink ? 'copy' : 'keep', proof: observation(bot.id, pkg, local) }
-        : {}),
+      from: local.state === 'update' && local.from === pkg.head ? null : local.from,
+      // Recheck links before sending. Their contents can change independently.
+      ...(local.links && { proof: observation(bot.id, pkg, local) }),
     }
   }
   const project = (target, pkg, force, save = true) => {
@@ -494,10 +492,7 @@ export function manager(
           }
           const request = receipt(s, 'bot:' + bot.id, pkg.version, item.state)
           if (request) item.request = request
-          if (
-            s.reconfirmBots?.includes(bot.id) &&
-            (request || ['current', 'linked', 'skipped'].includes(item.state))
-          )
+          if (s.reconfirmBots?.includes(bot.id) && (request || ['current', 'skipped'].includes(item.state)))
             item.reconfirm = true
         } catch (e) {
           if (!activeBot) {
@@ -682,7 +677,7 @@ export function manager(
       if (pkg.version !== item.version || (item.to && item.to !== pkg.head))
         throw Error(s.name + ' に新しい版が届きました。内容を再確認してください。')
       const data = { source: s.name, head: pkg.head, version: pkg.version }
-      let state, links
+      let state
       if (forBot) {
         // This parallel recheck is read-only. Only serialized scans save observations.
         const local = await inspectBot(dest, pkg, peer, false)
@@ -698,7 +693,6 @@ export function manager(
           throw Error('このbotの状態を再確認してください。')
         if (dest.paired) data.proof = local.proof
         else data.from = local.from
-        links = local.links
       } else {
         const status = await project(target, pkg, !skip, false)
         state = status.state
@@ -727,7 +721,7 @@ export function manager(
         )
           throw Error('依頼の状態が変わりました。再確認してください。')
       } else if (prior) throw Error('この版は依頼済みです。')
-      return { s, pkg: links ? { ...pkg, links } : pkg, state, data }
+      return { s, pkg, state, data }
     })
     // Only the left column may contribute skills, conflict checks or a prompt.
     const plans = verified.slice(0, requestCount)
