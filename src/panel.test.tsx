@@ -97,7 +97,7 @@ test('通知から対象のbotと版を指定して実行する', async () => {
   await view.press(option(choice(0), 'defer'))
   await view.press(saveDeferrals)
   await view.post('packages.changed', { ...demo, rows: [demo.rows[1]], projects: [] })
-  await view.press({ text: 'インストールをbotに依頼' })
+  await view.press({ text: '更新をbotに依頼' })
   await view.press({ text: 'インストールをagentに依頼' })
   assert.deepEqual(view.refusals, [])
   assert.deepEqual(view.errors, [])
@@ -140,14 +140,18 @@ test('新規と更新が2件ずつあるときの全16通りをbotとプロジ�
     }
     const { view, calls, finish } = await show(data)
     await view.post('packages.changed', data)
-    const command = project ? 'インストールをagentに依頼' : 'インストールをbotに依頼'
     for (let mask = 0; mask < 16; mask++) {
       const chosen = names.filter((_, i) => mask & (1 << i))
       const skipped = names.filter((name) => !chosen.includes(name))
+      const command = project
+        ? 'インストールをagentに依頼'
+        : chosen.some((name) => names.indexOf(name) % 2 === 0)
+          ? 'インストールをbotに依頼'
+          : '更新をbotに依頼'
       for (const source of skipped) await view.press(option(source, 'defer'))
       for (const [i, name] of names.entries()) {
         assert.equal(selected(view, name), chosen.includes(name) ? 'request' : 'defer')
-        checkChoices(view, name, i % 2 ? 'この版に更新する' : 'インストールする')
+        checkChoices(view, name, i % 2 ? '更新する' : 'インストールする')
       }
       const expected = (update: boolean) =>
         skipped.filter((name) => (names.indexOf(name) % 2 === 1) === update).length
@@ -226,7 +230,7 @@ test('プロジェクトの差分はリポジトリ単位で更新し、見送�
   await view.post('packages.changed', { ...projectSelection, projects: [item] })
   assert.ok(view.find({ text: '更新あり' }))
   assert.ok(view.find({ text: '🔴' }))
-  checkChoices(view, choice(0), 'この版に更新する')
+  checkChoices(view, choice(0), '更新する')
   assert.ok(view.find({ text: 'インストールをagentに依頼' }))
   await view.press({ label: item.source + ' のプロジェクト通知設定' })
   assert.equal(view.find({ text: /Actions|毎日更新を確認/ }), null)
@@ -385,7 +389,7 @@ test('botとプロジェクトの再依頼はボタン1回でその1件だけを
   assert.equal(view.find({ text: '再依頼する' }), null)
   await finish()
 })
-test('リンク先と違う版は両端末で同じ更新操作になり、見送るとコピーの案内も消える', async () => {
+test('手元と別端末でリンク移行も通常の更新と同じ操作になり、見送りだけでは依頼しない', async () => {
   for (const id of ['a', 'paired:mac:other']) {
     const { view, calls, finish } = await show()
     const { from, ...row } = demo.rows[1]
@@ -393,13 +397,14 @@ test('リンク先と違う版は両端末で同じ更新操作になり、見�
       ...selection,
       scope: { kind: 'bot', id },
       bots: [{ name: 'Bot', id }],
-      rows: [{ ...row, bot: id, proof: 'example', links: 'copy' }],
+      rows: [{ ...row, bot: id, proof: 'example' }],
     })
-    checkChoices(view, choice(0), 'この版に更新する')
+    checkChoices(view, choice(0), '更新する')
     assert.ok(view.find({ text: '🔴' }))
-    assert.ok(view.find({ text: /このbot専用のコピー/ }))
+    assert.equal(view.find({ text: /リンク|バックアップ|コピー|インストールをbotに依頼/ }), null)
+    assert.ok(view.find({ text: '更新をbotに依頼' }))
     await view.press(option(choice(0), 'defer'))
-    assert.equal(view.find({ text: /このbot専用のコピー|🔴/ }), null)
+    assert.equal(view.find({ text: /更新をbotに依頼|🔴/ }), null)
     assert.ok(view.find({ text: '次の版で通知' }))
     assert.equal(calls.length, 0)
     await finish()
@@ -507,7 +512,7 @@ test('新規と更新の依頼・見送りのどちらにも、絞り込み外�
   assert.equal(view.findAll({ type: 'Button', text: /依頼/ }).length, 1)
   assert.equal(view.findAll({ type: 'Toolbar', label: / の操作（/ }).length, 3)
   checkChoices(view, choice(0), 'インストールする')
-  checkChoices(view, choice(1), 'この版に更新する')
+  checkChoices(view, choice(1), '更新する')
   checkChoices(view, choice(2), 'インストールする')
   assert.equal(view.find({ text: /件選択/ }), null)
   await view.press(button)
@@ -522,7 +527,8 @@ test('新規と更新の依頼・見送りのどちらにも、絞り込み外�
   await view.post('packages.changed', mix)
   await view.press(option(choice(0), 'defer'))
   await view.press(option(choice(2), 'defer'))
-  await view.press(button)
+  assert.equal(view.find(button), null)
+  await view.press({ text: '更新をbotに依頼' })
   assert.equal(calls[1].state, 'update')
   assert.equal(calls[1].source, selection.rows[1].source)
   assert.equal(calls[1].additional, undefined)
@@ -727,7 +733,7 @@ test('短い再試行中は取得失敗や手動操作を出さず、更新を�
   assert.equal(view.find({ type: 'Button', text: /依頼/ }), null)
   await view.post('packages.changed', { ...state, rows: [{ ...row, state: 'update' }] })
   assert.ok(view.find({ text: '更新あり' }))
-  assert.ok(view.find({ text: 'インストールをbotに依頼' }))
+  assert.ok(view.find({ text: '更新をbotに依頼' }))
   assert.equal(calls.length, 0)
   await finish()
 })
@@ -759,7 +765,8 @@ test('未確認なら状態だけを再取得し、判定後は該当する依�
     await view.press({ text: '状態を再確認' })
     assert.deepEqual(checks, [false, true])
     assert.equal(view.find({ text: '状態を再確認' }), null)
-    assert.equal(!!view.find({ text: 'インストールをbotに依頼' }), state !== 'current')
+    assert.equal(!!view.find({ text: 'インストールをbotに依頼' }), state === 'install')
+    assert.equal(!!view.find({ text: '更新をbotに依頼' }), state === 'update')
     assert.equal(!!view.find({ text: '更新あり' }), state === 'update')
     assert.equal(!!view.find({ text: /は最新です/ }), state === 'current')
     assert.deepEqual(view.errors, [])
@@ -822,7 +829,7 @@ test('bot切替直後は送信できず、新しい端末の確認だけを表�
   assert.equal(view.find({ text: '未インストール' }), null)
   assert.equal(view.find({ text: 'インストールをagentに依頼' }), null)
   assert.equal(calls.length, 0)
-  await view.press({ text: 'インストールをbotに依頼' })
+  await view.press({ text: '更新をbotに依頼' })
   assert.equal(calls[0].bot, 'b')
   await finish()
 })
@@ -837,7 +844,7 @@ test('プロジェクトの回答と取り消しではagentを起動しない', 
     ],
   }
   await view.post('packages.changed', ask)
-  assert.ok(view.find({ text: 'この版に更新する' }))
+  assert.ok(view.find({ text: '更新する' }))
   assert.equal(view.find({ text: '対象にする' }), null)
   await view.press({ label: demo.sources[0].name + ' のプロジェクト通知設定' })
   await view.press({ text: '対象にしない' })
@@ -916,17 +923,15 @@ test('未導入は依頼が主操作。通知設定の開閉や対象への追�
   await finish()
 })
 
-test('導入済みとリンク済みは確認時刻を出さず、見送り中や対象外と区別する', async () => {
+test('導入済みは確認時刻を出さず、見送り中や対象外と区別する', async () => {
   const { view, calls, finish } = await show()
   const src = demo.sources[0]
   const local = { ...demo, projects: [] }
-  for (const state of ['current', 'linked'] as const) {
-    await view.post('packages.changed', { ...local, rows: [{ ...demo.rows[0], state }] })
-    assert.ok(view.find({ text: 'agentic-stack は最新です' }))
-    assert.equal(view.find({ type: 'RelativeTime' }), null)
-    assert.equal(view.find({ text: /に確認/ }), null)
-    assert.equal(view.find({ type: 'Button' }), null)
-  }
+  await view.post('packages.changed', { ...local, rows: [{ ...demo.rows[0], state: 'current' }] })
+  assert.ok(view.find({ text: 'agentic-stack は最新です' }))
+  assert.equal(view.find({ type: 'RelativeTime' }), null)
+  assert.equal(view.find({ text: /に確認/ }), null)
+  assert.equal(view.find({ type: 'Button' }), null)
   await view.post('packages.changed', { ...local, rows: [{ ...demo.rows[0], state: 'skipped' }] })
   assert.ok(view.find({ text: '新しい通知はありません' }))
   assert.equal(view.find({ text: /agentic-stack/ }), null)
@@ -1070,7 +1075,7 @@ test('通常はスキップを隠し、通知を絞っても一覧からすべ�
     [['resume', source, 'a', 'next']],
   )
   assert.equal(view.find({ label: '通知を配布元で絞り込む' })?.props.value, 'any')
-  assert.ok(view.find({ text: 'インストールをbotに依頼' }))
+  assert.ok(view.find({ text: '更新をbotに依頼' }))
   await view.toggle({ type: 'Collapsible' })
   await view.post('packages.changed', { ...next, epoch: 2 })
   assert.equal(view.find({ text: 'スキップ中' }), null)
@@ -1154,10 +1159,10 @@ test('別端末で確認できた差分はリポジトリ単位で更新する',
   assert.ok(view.find({ text: '状態を再確認' }))
   assert.equal(view.find({ text: /インストールされていません/ }), null)
   assert.equal(view.find({ text: '次の版で通知' }), null)
-  await state({ state: 'update', links: 'keep' })
+  await state({ state: 'update' })
   assert.ok(view.find({ text: '更新あり' }))
   assert.equal(view.find({ text: /一部未インストール|修復|ファイル不足/ }), null)
-  checkChoices(view, choice(0), 'この版に更新する')
+  checkChoices(view, choice(0), '更新する')
   await state({ state: 'current' })
   assert.ok(view.find({ text: /は最新です/ }))
   assert.equal(view.find({ text: /管理開始|修復をbotに依頼|インストールをbotに依頼/ }), null)

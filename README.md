@@ -33,7 +33,7 @@ Orca will show the publisher, version and requested permissions. Check that the 
 1. Open **Packages** in Orca’s right sidebar. A new installation has no sources. Choose **Add repository** and enter a trusted GitHub repository as `owner/repo` or its HTTPS URL. For example, [game-dev-rta-club/agentic-stack](https://github.com/game-dev-rta-club/agentic-stack) contains skills for planning work with an agent.
 2. For each source, **Suggest installation for bots** starts on. Turn on **Suggest installation for projects** to check GitHub projects too. Use the bell to return to notifications.
 3. Open a bot or a project. Check its name at the top. Select **Install**, **Update** or **Skip** for each package. Review the source and versions under **…**.
-4. Select **Ask bot to install** or **Ask agent to install**. The button covers both new installs and updates. Only the visible selection is submitted. If you skip every package, **Save skipped items** records your choices without sending a request.
+4. Select **Ask bot to install** or **Ask agent to install**. For an update-only bot request, select **Ask bot to update**. Only the visible selection is submitted. If you skip every package, **Save skipped items** records your choices without sending a request.
 
 ![Individual repository settings for bots and projects](docs/settings.png)
 
@@ -67,7 +67,7 @@ Removing a folder from the selection leaves existing copies in place. Choices ar
 
 Removing a source or disabling the plugin stops checks. Installed files and earlier requests stay in place. Before making changes, check whether a request is still running. Use the source link in the original chat or pull request to identify the files for that package.
 
-- **Bot.** Ask the same bot to compare its `skills/` folder with the linked version. Have it show you the affected files first. Back up local edits, leave shared links alone and remove only the files added for that package. To undo an update, restore the previous version from the link in the request or from your backup.
+- **Bot.** Ask the same bot to compare its `skills/` folder with the linked version. Have it show you the affected files first. Back up local edits, leave shared files alone and remove only the files added for that package. To undo an update, restore the previous version from the link in the request or from your backup.
 - **Project.** Close an unmerged pull request. After a merge, open a revert pull request and review the changes in both `.agents/skills/` and `.claude/skills/`. Keep changes made by others since the merge.
 
 ## How requests work
@@ -87,6 +87,7 @@ Requests use links to exact commits. Each repository is one package. A mixed sel
 > **1. Stage and verify skills**
 > - For each package, run `npx --yes skills@1.13.1 add SOURCE --agent codex claude-code --copy --skill '*' --yes --no-gitignore` in a fresh temporary directory. Replace SOURCE with the first URL on that package’s line.
 > - Verify the staged skills against the linked commit, including file modes. Apply only the requested files, preserve unrelated files and stop on conflicts.
+> - Install and verify each requested skill as a regular, independent copy in this bot’s `skills/`. Preserve unrelated skills and the bot’s `.agents/skills` and `.claude/skills` directory links.
 > - Merge only complete, verified skill entries into `skills-lock.json` at the bot root.
 >
 > **2. Copy additional folders**
@@ -118,7 +119,7 @@ A bot receives the message as the owner. A busy bot queues it. For a project, th
 - **Trust.** Add sources you trust. Your bot or agent uses its own permissions to carry out each request. A private source can only be requested for a private project. Check who can access the target and its chats before sharing a private package.
 - **Permissions.** This is an Orca `trusted-worker` plugin. Its Node.js worker runs with your OS account’s access. It reads local bot metadata and skill files and uses the Orca and GitHub CLIs. `storage:own` stores preferences, display names for bots with saved choices, requests and comparison records. `workspace:read` identifies the active workspace. `workspace:create` and `agent:launch` let a confirmed project request start an agent.
 - **Local access and requests.** The worker reads IDs and names from `~/.orca/bots/*/bot.json` and compares them with the Orca CLI’s bot list. It checks files against GitHub using your signed-in `gh` account. It uses the Orca CLI to identify the owner’s home chat and, only when you ask, send the package links and instructions there. Confirming a project request creates a workspace and starts the default agent on the selected computer.
-- **Linked skills.** A repository update keeps existing links to matching skills. If the linked version differs, the panel explains that an update asks the bot to back up the link and use its own copy. Shared files stay in place.
+- **Bot copies.** Each bot uses its own copies. Existing skill symlinks show **Update** even if the contents match. When you request an update, the bot is asked to move those links and obsolete, unmodified skills from that package to a backup outside `skills/`. Shared files and unrelated skills stay in place. Local changes or uncertain ownership require review.
 - **Paired Macs.** For a remote bot, update the plugin on both Macs and enable the same source for bots on each. The plugins compare hashes of files, links and occupied skill names via Orca’s plugin logs. Only the latest scan from a single matching plugin is used. It expires after 100 seconds. The scan omits raw names, IDs, paths and file contents. Use **Check status** to retry immediately. A remote project needs a ready Orca Git project with a matching GitHub `origin` and a default agent on the other Mac. The other Mac only needs the plugin for remote **bot** checks.
 - **Settings.** Choices are per device and plugin key. When moving from a local build or a different publisher, record your settings, disable the previous copy and add the sources again. Run one copy per device to avoid duplicate notices and ambiguous remote status.
 

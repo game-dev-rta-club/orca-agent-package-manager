@@ -1,5 +1,4 @@
-export type State =
-  'remote' | 'linked' | 'install' | 'update' | 'current' | 'off' | 'conflict' | 'skipped' | 'unknown'
+export type State = 'remote' | 'install' | 'update' | 'current' | 'off' | 'conflict' | 'skipped' | 'unknown'
 export type Receipt = {
   label: string
   at: number
@@ -12,7 +11,6 @@ export type RowInfo = {
   request?: Receipt
   bot: string
   reconfirm?: boolean
-  links?: 'keep' | 'copy'
   observed?: State
   checkedAt?: number
   checkingPeer?: boolean

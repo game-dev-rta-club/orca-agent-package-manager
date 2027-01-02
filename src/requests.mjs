@@ -83,14 +83,16 @@ export function brief(request, sources) {
   ]
   if (request.target)
     lines.push('- Include all skills and accompanying files in both `.agents/skills/` and `.claude/skills/`.')
-  else if (sources?.some((pkg) => pkg.links === 'copy'))
+  else {
+    if (updating)
+      lines.push(
+        '- For each update, identify previously managed skills, including renamed or removed ones. Check `skills-lock.json` or the package history. For unrecorded links, verify the target repository and tracked skill path. Stop on unclear ownership or modified local copies.',
+        '- Move managed skill symlinks themselves (even if versions match) and obsolete unmodified copies to a backup outside `skills/`. Remove only the corresponding obsolete lock entries. Never write through links or change shared files.',
+      )
     lines.push(
-      '- Keep matching skill symlinks intact. If a linked skill needs a different version, back up the symlink outside `skills/` and install a copy for this bot only. Leave shared files untouched.',
+      '- Install and verify each requested skill as a regular, independent copy in this bot’s `skills/`. Preserve unrelated skills and the bot’s `.agents/skills` and `.claude/skills` directory links.',
     )
-  else if (sources?.some((pkg) => pkg.links === 'keep'))
-    lines.push(
-      '- Keep existing skill symlinks and their targets intact. Install only missing or outdated files in this bot’s own folders.',
-    )
+  }
   lines.push(
     '- Merge only complete, verified skill entries into `skills-lock.json` at the ' + root + ' root.',
   )

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -19,7 +20,7 @@ import { savedSettings, repository, src } from './fixture.mjs'
 import { manager } from '../src/manager.mjs'
 import { start } from '../src/worker.mjs'
 import { keyFor, repoName, sourceInfo } from '../src/github.mjs'
-import { fromScan, scanLine, scanTokens } from '../src/observations.mjs'
+import { fromScan, observation, scanLine, scanTokens } from '../src/observations.mjs'
 import { inspectInstalled } from '../src/local.mjs'
 import { brief } from '../src/requests.mjs'
 import { statusItem } from '../src/focus.mjs'
@@ -648,16 +649,16 @@ test('取得エラーが未導入扱いにならず、途中のダウンロー�
   assert.equal((await off.snapshot()).rows[0].state, 'unknown')
 })
 
-test('外部リンクを同版と認識し、更新を依頼できても従来の直接書き込みはリンク先を変更しない', async (t) => {
+test('同じ版でもリンクは更新対象とし、従来の直接書き込みは共有先を変更しない', async (t) => {
   const a = await create(t)
   await a.apply()
   await mkdir(join(a.root, 'bot-b/skills'))
   await symlink(join(a.root, 'bot-a/skills/example'), join(a.root, 'bot-b/skills/example'))
-  assert.equal((await a.view('bot-b')).state, 'linked')
+  assert.equal((await a.view('bot-b')).state, 'update')
   a.remote.change(2)
   const row = await a.view('bot-b')
   assert.equal(row.state, 'update')
-  assert.equal(row.links, 'copy')
+  assert.ok(!('links' in row))
   await assert.rejects(
     fulfil(
       { action: 'update', source: src, head: row.to, version: row.version, bot: row.bot, from: row.from },
@@ -714,7 +715,7 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
       },
     },
   )
-  async function compare(state, links) {
+  async function compare(state) {
     const rows = []
     for (const [app, target] of [
       [host, bot],
@@ -723,14 +724,14 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
       const snap = await app.snapshot(true, async () => ({ kind: 'bot', id: target }))
       const [r] = snap.rows
       assert.equal(r.state, state)
-      assert.equal(r.links, links)
+      assert.ok(!('links' in r))
       rows.push({ ...r, revision: snap.revision })
     }
-    if (links) assert.equal(rows[0].proof, rows[1].proof)
+    if (state === 'update') assert.equal(rows[0].proof, rows[1].proof)
     for (const r of rows) assert.ok(!('partial' in r))
     return rows
   }
-  const [local, peer] = await compare('update', 'keep')
+  const [local, peer] = await compare('update')
   assert.equal(
     statusItem({ rows: [peer], projects: [], problems: [] }).text,
     '🔴 Packages · Update available',
@@ -744,17 +745,19 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
   )
   assert.equal(sent[0].text, sent[1].text)
   assert.match(sent[1].text, /please update all skills/)
-  assert.match(sent[1].text, /Keep existing skill symlinks/)
+  assert.match(sent[1].text, /skill symlinks themselves .*even if versions match/)
+  assert.match(sent[1].text, /independent copy/)
   assert.ok(!sent[1].text.includes(peer.proof))
-  const [, waiting] = await compare('update', 'keep')
+  const [, waiting] = await compare('update')
   assert.ok(waiting.request)
   await assert.rejects(client.act({ ...waiting, action: 'requestBot' }), /依頼済み/)
   for (const name of ['first', 'second']) {
     await mkdir(join(dir, name))
     await writeFile(join(dir, name, 'SKILL.md'), files['skills/' + name + '/SKILL.md'])
   }
-  const [, current] = await compare('current')
-  assert.equal(current.request, undefined)
+  // Completing every file without converting the link must not clear the update.
+  const [, pending] = await compare('update')
+  assert.ok(pending.request)
   const ahead = async () => {
     const snap = await client.snapshot(true, async () => ({ kind: 'bot', id }))
     const [row] = snap.rows
@@ -762,10 +765,10 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
     return { ...row, revision: snap.revision }
   }
   a.remote.change(3, { ...files, 'skills/first/SKILL.md': 'new' })
-  const keep = await ahead()
-  assert.equal(keep.links, 'keep')
-  const [, update] = await compare('update', 'keep')
-  assert.equal(keep.proof, update.proof)
+  const matching = await ahead()
+  assert.ok(!('links' in matching))
+  const [, update] = await compare('update')
+  assert.equal(matching.proof, update.proof)
   await client.act({ ...update, action: 'deferBot' })
   assert.equal(sent.length, 2)
   await client.act({
@@ -775,18 +778,19 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
   })
   a.remote.change(4, { ...files, 'skills/example/SKILL.md': 'new version' })
   const copy = await ahead()
-  assert.equal(copy.links, 'copy')
-  const [, stale] = await compare('update', 'copy')
+  assert.ok(!('links' in copy))
+  const [, stale] = await compare('update')
   assert.equal(copy.proof, stale.proof)
   await writeFile(a.file, 'changed after selection')
   await host.refreshLocal()
   await assert.rejects(client.act({ ...stale, action: 'requestBot' }), /状態が変わりました/)
-  const [onHost, changed] = await compare('update', 'copy')
+  const [onHost, changed] = await compare('update')
   await host.act({ ...onHost, action: 'requestBot' })
   await client.act({ ...changed, action: 'requestBot' })
   assert.equal(sent.length, 4)
-  assert.equal(sent[2].text, sent[3].text)
-  assert.match(sent[2].text, /back up the symlink/)
+  assert.match(sent[2].text, /previous version.*https:\/\/github.com/)
+  assert.equal(sent[2].text.split('**Request**')[1], sent[3].text.split('**Request**')[1])
+  assert.match(sent[2].text, /skill symlinks themselves/)
   assert.equal(await readFile(a.file, 'utf8'), 'changed after selection')
   assert.equal(await realpath(join(dir, 'example')), dirname(a.file))
   await rm(join(dir, 'example'))
@@ -795,13 +799,82 @@ test('同じリンクと新しいスキルが混在しても、手元とペア�
   assert.equal(await readFile(a.file, 'utf8'), 'changed after selection')
 })
 
+test('改名したスキルの旧リンクだけを退避すると、手元と別端末の両方で最新になる', async (t) => {
+  const a = await create(t)
+  const bot = { id: 'bot-b', dir: join(a.root, 'bot-b') }
+  const skills = join(bot.dir, 'skills')
+  const old = join(skills, 'task-preparation')
+  const shared = join(a.root, 'bot-a/skills/task-preparation')
+  const unrelated = join(skills, 'make-issue')
+  const other = join(a.root, 'bot-a/skills/make-issue')
+  a.remote.change(1, { 'skills/task-preparation/SKILL.md': 'old' })
+  await copySkills(a)
+  await mkdir(other)
+  await writeFile(join(other, 'SKILL.md'), 'independent')
+  await mkdir(skills)
+  await symlink(shared, old)
+  await symlink(other, unrelated)
+  async function verify(state) {
+    const pkg = await sourceInfo(a.remote.api, src)
+    const local = await inspectInstalled(bot, pkg, a.storage)
+    const line = scanLine(scanTokens(bot.id, pkg, local))
+    const peer = fromScan([{ line, level: 'info', ts: Date.now() }])(bot.id, pkg)
+    assert.equal(local.state, state)
+    assert.equal(peer.state, state)
+    assert.doesNotMatch(line, /task-preparation|make-issue|action-planning|bot-b/)
+    return { pkg, peer }
+  }
+  await verify('update')
+  await writeFile(join(shared, 'SKILL.md'), 'shared work')
+  a.remote.change(2, { 'skills/action-planning/SKILL.md': 'new' })
+  const { pkg, peer } = await verify('update')
+  const item = { source: src, head: pkg.head, version: pkg.version, proof: peer.proof }
+  const text = brief({ bot: bot.id, packages: [item], action: 'update' }, [pkg])
+  assert.match(text, /renamed or removed.*target repository and tracked skill path/)
+  assert.match(text, /backup outside `skills\/`.*obsolete lock entries.*Never write through links/)
+  assert.doesNotMatch(text, /task-preparation|make-issue|Keep matching/)
+  await copySkills(a, bot.id)
+  await verify('update')
+  // The plugin requests the migration. Simulate the bot moving only the link.
+  const backup = join(bot.dir, 'backup')
+  await rename(old, backup)
+  await verify('current')
+  assert.ok((await lstat(backup)).isSymbolicLink())
+  assert.equal(await realpath(backup), shared)
+  assert.equal(await readFile(join(shared, 'SKILL.md'), 'utf8'), 'shared work')
+  assert.equal(await realpath(unrelated), other)
+  assert.equal(await readFile(join(other, 'SKILL.md'), 'utf8'), 'independent')
+  assert.ok((await lstat(join(skills, 'action-planning'))).isDirectory())
+})
+
+test('旧版の端末が最新と報告したリンク混在も、実ファイルの照合記録があれば更新する', async (t) => {
+  const a = await create(t)
+  const bot = { id: 'bot-b', dir: join(a.root, 'bot-b') }
+  a.remote.change(1, { 'skills/example/SKILL.md': 'one', 'skills/second/SKILL.md': 'two' })
+  await copySkills(a)
+  await copySkills(a, bot.id)
+  const dir = join(bot.dir, 'skills/example')
+  await rename(dir, join(bot.dir, 'saved-copy'))
+  await symlink(dirname(a.file), dir)
+  const pkg = await sourceInfo(a.remote.api, src)
+  const local = await inspectInstalled(bot, pkg, a.storage)
+  const [update, inventory] = scanTokens(bot.id, pkg, local)
+  const old = observation(bot.id, pkg, { state: 'current' })
+  const line = scanLine([old, inventory])
+  const read = fromScan([{ line, level: 'info', ts: Date.now() }])
+  const peer = read(bot.id, pkg)
+  assert.equal(peer.state, 'update')
+  assert.equal(peer.proof, update)
+  assert.ok(!('links' in peer))
+})
+
 test('リンクとコピーの混在時、更新途中で既に新版と一致するファイルと独自の編集を区別する', async (t) => {
   const a = await create(t)
   const dir = join(a.root, 'bot-b/skills')
   await copySkills(a)
   await mkdir(dir)
   await symlink(dirname(a.file), join(dir, 'example'))
-  assert.equal((await a.view('bot-b')).state, 'linked')
+  assert.equal((await a.view('bot-b')).state, 'update')
   a.remote.change(2, {
     'skills/example/SKILL.md': 'version 1',
     'skills/example/ref/data.txt': 'data',
@@ -813,7 +886,7 @@ test('リンクとコピーの混在時、更新途中で既に新版と一致�
   await writeFile(file, '1')
   const row = await a.view('bot-b')
   assert.equal(row.state, 'update')
-  assert.equal(row.links, 'keep')
+  assert.ok(!('links' in row))
   await writeFile(file, 'local edit')
   assert.equal((await a.view('bot-b')).state, 'conflict')
 })
@@ -1053,10 +1126,16 @@ test('配布対象が変わったときは旧フォルダの混在や同名の�
   a.remote.change(2, { 'skills/new/SKILL.md': 'new' })
   assert.equal((await a.view()).state, 'update')
   await copySkills(a)
-  assert.equal((await a.view()).state, 'conflict')
+  // All new files are present, but the verified old skill still needs archiving.
+  assert.equal((await a.view()).state, 'update')
   assert.equal(await readFile(a.file, 'utf8'), 'version 1')
-  await rm(dirname(a.file), { recursive: true })
+  await writeFile(a.file, 'local edit')
+  assert.equal((await a.view()).state, 'conflict')
+  assert.equal(await readFile(a.file, 'utf8'), 'local edit')
+  await writeFile(a.file, 'version 1')
+  await rename(dirname(a.file), join(a.root, 'archived'))
   assert.equal((await a.view()).state, 'current')
+  assert.equal(await readFile(join(a.root, 'archived/SKILL.md'), 'utf8'), 'version 1')
 })
 
 test('botの順番待ち中に新版を確認しても、あとから届いた指定版を旧版として判定する', async (t) => {

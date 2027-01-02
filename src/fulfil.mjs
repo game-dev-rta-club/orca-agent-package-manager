@@ -39,7 +39,7 @@ async function apply(job, pkg, { api, cwd, root }) {
   const bot = bots.find((b) => b.id === job.bot && b.dir === dir)
   if (!bot) throw Error('依頼先のbotと作業場所が一致しません。')
   const status = await inspectLocal(bot, pkg)
-  if (['linked', 'current'].includes(status.state)) return { state: status.state, head: pkg.head }
+  if (status.state === 'current') return { state: status.state, head: pkg.head }
   const matches =
     job.proof === undefined ? status.from === job.from : observation(bot.id, pkg, status) === job.proof
   if (job.action !== 'check' && (status.state !== job.action || !matches))

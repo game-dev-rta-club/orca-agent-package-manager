@@ -178,18 +178,16 @@ async function scan(bot, sourceName, wanted, transaction, records) {
     for (const name of names) {
       const path = join(base, name)
       if ((await stat(path))?.isSymbolicLink()) {
-        // The notification scan counts a linked skill just like a copy. The
-        // legacy writer must never stage or replace a link, even in a mix.
+        // Only the bot can migrate a skill link. A legacy queued writer
+        // cannot back up links safely, so stop before it stages anything.
+        if (!records) throw Error(name + ' のリンク先を確認してください。')
         const resolved = await realpath(path).catch(() => null)
-        if (!resolved?.endsWith('/skills/' + name) || (!records && old) || !entries.includes(name))
+        if (!resolved?.endsWith('/skills/' + name) || !entries.includes(name))
           throw Error(name + ' のリンク先を確認してください。')
         const files = await filesAt(dirname(resolved), name)
         if (!files.some((f) => f.path === name + '/SKILL.md'))
           throw Error(name + ' のリンク先を確認してください。')
-        const hash = fingerprint(files)
-        if (!records && hash !== current.get(name))
-          throw Error(name + ' のリンク先に差分があります。リンク先で更新してください。')
-        if (records) actual.set(name, hash)
+        actual.set(name, fingerprint(files))
         linked.push(name)
         continue
       }
@@ -198,12 +196,6 @@ async function scan(bot, sourceName, wanted, transaction, records) {
       actual.set(name, fingerprint(await filesAt(base, name)))
     }
   }
-  if (!records && linked.length) {
-    if (linked.length !== names.length)
-      throw Error('一部が外部リンクです。リンク先と導入状況をご確認ください。')
-    return { state: 'linked', from: wanted.head, names, present: [...actual.keys()] }
-  }
-
   await inspectCopies(bot.dir, wanted.copies, actual)
   const exact = (ref) => {
     if (!ref) return false
@@ -216,21 +208,28 @@ async function scan(bot, sourceName, wanted, transaction, records) {
     occupied,
     ...(wanted.copies && { copyPaths: wanted.copies.map(([path]) => path) }),
   }
-  // A request is never proof of installation. Even when a previous release
-  // was requested just before HEAD moved, only accept a complete file match.
-  if (records && exact(wanted)) {
-    const state = linked.length === wanted.skills.length ? 'linked' : 'current'
-    return { state, from: wanted.head, inventory, record: { installed: wanted } }
-  }
+  const links = linked.length ? { links: linked.map((name) => [name, actual.get(name)]) } : {}
+  // Matching bytes establish a baseline for later renames. Only independent
+  // copies finish the update, even when a link currently points at those bytes.
+  if (records && exact(wanted))
+    return {
+      state: linked.length ? 'update' : 'current',
+      from: wanted.head,
+      ...links,
+      inventory,
+      record: { installed: wanted },
+    }
   const matched = recent.find(exact)
   if (matched) old = matched
   else if (exact(disk) || (disk?.version === wanted.version && !exact(old))) old = disk
   const expected = old ? new Map(managed(old)) : current
-  const changedLink = linked.some((name) => actual.get(name) !== current.get(name))
+  const obsolete = old?.skills.some(([name]) => actual.has(name) && !current.has(name))
+  const retiring = obsolete && wanted.skills.every(([name, hash]) => actual.get(name) === hash)
+  const allowCurrent = records && (linked.length || wanted.copies || retiring)
   for (const [name, hash] of actual) {
-    // A different linked version can be installed as a bot-local copy
-    // without writing to the shared directory. Keep protecting local edits.
-    if (linked.includes(name) || ((linked.length || wanted.copies) && hash === current.get(name))) continue
+    // A migration moves the link itself, never the files at its target.
+    // A partially applied update can already contain verified new copies.
+    if (linked.includes(name) || (allowCurrent && hash === current.get(name))) continue
     if (hash !== expected.get(name)) throw Error(name + ' に独自の変更があります。上書きしません。')
   }
   const from = old?.head ?? null
@@ -243,8 +242,6 @@ async function scan(bot, sourceName, wanted, transaction, records) {
     else state = incomplete ? 'install' : 'adopt'
     return { state, from, names, present: [...actual.keys()] }
   }
-  // Exact matches returned above. A repository with any installed content
-  // gets one update offer, including when the release added new skills.
   const previous = recent.find((r) => r.version !== wanted.version && r.version !== old?.version)
   // Only reuse a scan across source revisions when every installed file has
   // a verified baseline. A partial, unowned copy needs the exact source check.
@@ -253,7 +250,7 @@ async function scan(bot, sourceName, wanted, transaction, records) {
     state: actual.size ? 'update' : 'install',
     from,
     ...(verified && { inventory }),
-    ...(linked.length && { links: linked.map((name) => [name, actual.get(name)]), changedLink }),
+    ...links,
     record: { installed: old, recent: previous ? [wanted, previous] : [wanted] },
   }
 }

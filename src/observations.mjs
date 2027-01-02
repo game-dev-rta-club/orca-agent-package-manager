@@ -11,7 +11,7 @@ const maxReportSize = 64 * 1024
 const maxAge = 100000
 const clockSkew = 5000
 const states = ['install', 'partial', 'update', 'current', 'linked', 'repair', 'adopt', 'conflict']
-// Older senders must not offer a plain install for a package with shared links.
+// Read older scans during a rolling upgrade. Never expose a link policy to the panel.
 const withLinks = ['links-partial', 'links-update', 'links-repair', 'copy-update']
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
 const key = (id, pkg, state) => digest(id, pkg.name, pkg.version, state)
@@ -40,7 +40,7 @@ export function observation(id, pkg, local) {
   // Only the legacy direct writer still supplies a file list for old queued requests.
   const state = local.state === 'install' && local.present?.length ? 'partial' : local.state
   if (!states.includes(state)) return ''
-  const kind = local.links ? (local.changedLink ? 'copy-update' : 'links-' + state) : state
+  const kind = local.links ? 'copy-update' : state
   const token = key(id, pkg, kind)
   if (state === 'update' && local.inventory) return token + '.' + baseline(scopeFor(id, pkg), local)
   if (local.links) return token + '.' + digest(token, local.from, local.links)
@@ -85,25 +85,18 @@ function compareFiles(tokens, id, pkg, checkedAt) {
   const set = (s) => new Set(s.match(/.{24}/g))
   const occupied = set(reserved)
   const known = set(managed)
-  const links = set(symlinks)
-  const ref = reference(pkg)
-  const wanted = managedEntries(ref)
+  const wanted = managedEntries(reference(pkg))
   // A newly introduced skill may collide with a different package or a
   // user-owned directory. Only the host can check those files safely.
   for (const [name] of wanted) {
     if (occupied.has(occupiedName(scope, name)) && !known.has(installedName(scope, name))) return
   }
-  if (files === contents(scope, wanted)) {
-    const state = links.size === ref.skills.length ? 'linked' : 'current'
-    return { state, proof: key(id, pkg, state), checkedAt }
-  }
+  if (!symlinks && files === contents(scope, wanted))
+    return { state: 'current', proof: key(id, pkg, 'current'), checkedAt }
   if (files === contents(scope, [])) return { state: 'install', proof: key(id, pkg, 'install'), checkedAt }
-  for (const [name, hash] of wanted) links.delete(link(scope, name, hash))
-  const kind = !symlinks ? 'update' : links.size ? 'copy-update' : 'links-update'
   return {
     state: 'update',
-    ...(symlinks ? { links: links.size ? 'copy' : 'keep' } : {}),
-    proof: key(id, pkg, kind) + '.' + prior,
+    proof: key(id, pkg, symlinks ? 'copy-update' : 'update') + '.' + prior,
     checkedAt,
   }
 }
@@ -138,20 +131,15 @@ export function fromScan(lines, now = Date.now()) {
     if (matches.length !== 1) return
     const [proof] = matches
     const kind = possible.get(proof.split('.')[0])
-    const links = withLinks.includes(kind)
-    const state = links ? kind.split('-')[1] : kind
-    if (
-      !(
-        links || state === 'update' || state === 'repair' ? /^[a-f0-9]{24}\.[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/
-      ).test(proof)
-    )
-      return
-    return {
-      // Accept older scans while either Mac is still waiting for an upgrade.
-      state: state === 'partial' || state === 'repair' ? 'update' : state === 'adopt' ? 'current' : state,
-      ...(links ? { links: kind === 'copy-update' ? 'copy' : 'keep' } : {}),
-      proof,
-      checkedAt: entry.ts,
+    const extended = withLinks.includes(kind) || kind === 'update' || kind === 'repair'
+    if (!(extended ? /^[a-f0-9]{24}\.[a-f0-9]{24}$/ : /^[a-f0-9]{24}$/).test(proof)) return
+    // Older hosts called a mix of matching links and copies "current".
+    if (kind === 'current') {
+      const files = compareFiles(tokens, id, pkg, entry.ts)
+      if (files?.state === 'update') return files
     }
+    const state =
+      extended || kind === 'linked' || kind === 'partial' ? 'update' : kind === 'adopt' ? 'current' : kind
+    return { state, proof, checkedAt: entry.ts }
   }
 }

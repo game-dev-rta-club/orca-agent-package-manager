@@ -54,17 +54,17 @@ export const projectSelection: Snapshot = {
 }
 const check = (data: Snapshot) => ({ requests: { 'packages.read': () => data } })
 export default defineCheck({
-  pairedLinkedUpdate: check({
+  pairedUpdate: check({
     ...demo,
     scope: { kind: 'bot', id: 'paired:desktop:a' },
     focused: 'paired:desktop:a',
     bots: [{ id: 'paired:desktop:a', name: 'Editor (Desktop)' }],
-    rows: [{ ...entry, bot: 'paired:desktop:a', state: 'update', links: 'keep', proof: 'preview' }],
+    rows: [{ ...entry, bot: 'paired:desktop:a', state: 'update', proof: 'preview' }],
     projects: [],
   }),
-  linkedUpdate: check({
+  localUpdate: check({
     ...demo,
-    rows: [{ ...entry, bot: 'a', state: 'update', links: 'copy', proof: 'preview' }],
+    rows: [{ ...entry, bot: 'a', state: 'update', proof: 'preview' }],
     projects: [],
   }),
   quickStart: check({
@@ -168,7 +168,6 @@ export default defineCheck({
     projects: [],
   }),
   current: check({ ...demo, rows: [{ ...demo.rows[0], state: 'current' }], projects: [] }),
-  linked: check({ ...demo, rows: [{ ...demo.rows[0], state: 'linked' }], projects: [] }),
   update: check({ ...demo, rows: [{ ...demo.rows[1], bot: 'a' }], projects: [] }),
   unavailable: check({ ...demo, scope: { kind: 'unavailable' }, rows: [], projects: [] }),
   disabled: check({
